@@ -1,180 +1,553 @@
-using System;
-using System.IO;
-
+using System.Globalization;
 using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 
-namespace OpenGate.Display;
+[assembly: DisableRuntimeMarshalling]
 
-internal static class Painter
+namespace OpenGate.Display
 {
-    internal static void SetCursorVisible(bool IsVisible)
+    internal static partial class Painter
     {
-        try
+        internal static void SetCursorVisible(bool IsVisible)
         {
-            Console.CursorVisible = IsVisible;
-        }
-        catch (Exception)
-        {
-            // Cursor visibility may be unavailable in some environments.
-        }
-    }
-
-    internal static void ClearScreen()
-    {
-        try
-        {
-            Console.Clear();
-        }
-        catch (Exception)
-        {
-            // Output may be redirected or unavailable; continue without clearing.
-        }
-    }
-
-    internal static void WriteBanner()
-    {
-        string[] BannerLines = Banner.MainBanner.Replace("\r\n", "\n").Split('\n');
-        ConsoleColor[] GradientColors =
-        [
-            ConsoleColor.Yellow,
-            ConsoleColor.Yellow,
-            ConsoleColor.DarkYellow,
-            ConsoleColor.Gray,
-            ConsoleColor.White,
-            ConsoleColor.DarkGray,
-            ConsoleColor.White,
-            ConsoleColor.DarkGray
-        ];
-
-        for (int LineIndex = 0; LineIndex < BannerLines.Length; LineIndex++)
-        {
-            ConsoleColor LineColor = LineIndex < GradientColors.Length
-                ? GradientColors[LineIndex]
-                : ConsoleColor.White;
-            ConsoleColor PreviousColor = Console.ForegroundColor;
-            Console.ForegroundColor = LineColor;
-            Console.WriteLine(BannerLines[LineIndex]);
-            Console.ForegroundColor = PreviousColor;
+            try
+            {
+                Console.CursorVisible = IsVisible;
+            }
+            catch (Exception) { }
         }
 
-        Console.WriteLine();
-    }
-
-    internal static void WriteStatus(string StatusText, ConsoleColor StatusColor)
-    {
-        ConsoleColor PreviousColor = Console.ForegroundColor;
-        Console.ForegroundColor = StatusColor;
-        Console.WriteLine(StatusText);
-        Console.ForegroundColor = PreviousColor;
-        Console.WriteLine();
-    }
-
-    internal static void WriteHint()
-    {
-        ConsoleColor PreviousColor = Console.ForegroundColor;
-
-        Console.ForegroundColor = ConsoleColor.DarkGray;
-        Console.Write("Use ");
-
-        Console.ForegroundColor = ConsoleColor.White;
-        Console.Write("Up");
-
-        Console.ForegroundColor = ConsoleColor.DarkGray;
-        Console.Write(" / ");
-
-        Console.ForegroundColor = ConsoleColor.Yellow;
-        Console.Write("Down");
-
-        Console.ForegroundColor = ConsoleColor.DarkGray;
-        Console.Write(" arrows and ");
-
-        Console.ForegroundColor = ConsoleColor.DarkYellow;
-        Console.Write("Enter");
-
-        Console.ForegroundColor = ConsoleColor.DarkGray;
-        Console.WriteLine(" to select.");
-
-        Console.ForegroundColor = PreviousColor;
-    }
-
-    internal static void WriteVersionLine()
-    {
-        ConsoleColor PreviousColor = Console.ForegroundColor;
-
-        Console.ForegroundColor = ConsoleColor.DarkGray;
-        Console.Write("Version: ");
-
-        Console.ForegroundColor = ConsoleColor.Cyan;
-        Console.Write(GetVersionText());
-
-        Console.ForegroundColor = ConsoleColor.DarkGray;
-        Console.Write(" | ");
-
-        Console.ForegroundColor = ConsoleColor.DarkGray;
-        Console.Write("Type: ");
-
-        Console.ForegroundColor = GetBuildTypeColor();
-        Console.Write(GetBuildType());
-
-        Console.ForegroundColor = PreviousColor;
-        Console.WriteLine();
-    }
-
-    internal static void WriteCredits()
-    {
-        ConsoleColor PreviousColor = Console.ForegroundColor;
-
-        Console.WriteLine();
-
-        Console.ForegroundColor = ConsoleColor.DarkGray;
-        Console.Write("Made by: ");
-
-        Console.ForegroundColor = ConsoleColor.Green;
-        Console.WriteLine("dieforyou1217");
-
-        Console.WriteLine();
-
-        Console.ForegroundColor = ConsoleColor.DarkGray;
-        Console.Write("Github Repository: ");
-
-        Console.ForegroundColor = ConsoleColor.Cyan;
-        Console.WriteLine("https://github.com/dieforyou1217/Open-Gate");
-
-        Console.ForegroundColor = ConsoleColor.DarkGray;
-        Console.Write("Guns.lol: ");
-
-        Console.ForegroundColor = ConsoleColor.Cyan;
-        Console.WriteLine("https://guns.lol/dieforyou1217");
-
-        Console.ForegroundColor = PreviousColor;
-    }
-
-    private static string GetVersionText()
-    {
-        string? InformationalVersion = Assembly.GetExecutingAssembly()
-            .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?
-            .InformationalVersion;
-
-        if (string.IsNullOrWhiteSpace(InformationalVersion))
+        internal static void ClearScreen()
         {
-            return "Unknown";
+            try
+            {
+                Console.ResetColor();
+            }
+            catch (Exception) { }
+            try
+            {
+                Console.Clear();
+            }
+            catch (Exception) { }
+            try
+            {
+                Console.SetCursorPosition(0, 0);
+            }
+            catch (Exception) { }
+            try
+            {
+                Console.Write("\u001b[3J\u001b[2J\u001b[H");
+            }
+            catch (Exception) { }
         }
 
-        int PlusIndex = InformationalVersion.IndexOf('+');
-        return PlusIndex >= 0 ? InformationalVersion[..PlusIndex] : InformationalVersion;
-    }
+        internal static int SafeWindowWidth()
+        {
+            try
+            {
+                return Console.WindowWidth > 0 ? Console.WindowWidth : 100;
+            }
+            catch (Exception)
+            {
+                return 100;
+            }
+        }
 
-    private static string GetBuildType()
-    {
-#if DEBUG
-        return "Debug";
-#else
-        return "Release";
-#endif
-    }
+        internal static int SafeWindowHeight()
+        {
+            try
+            {
+                return Console.WindowHeight > 0 ? Console.WindowHeight : 100;
+            }
+            catch (Exception)
+            {
+                return 100;
+            }
+        }
 
-    private static ConsoleColor GetBuildTypeColor()
-    {
-        return ConsoleColor.Green;
+        internal static bool IsCompactLayout()
+        {
+            // The full menu (banner + options + spaced footer) needs ~31
+            // rows. Below that, keep the ASCII banner but compress only the
+            // blank spacer lines so nothing is clipped off the top.
+            return SafeWindowHeight() < 31;
+        }
+
+        private static readonly int BannerWidth = Banner.MainBanner.Replace("\r\n", "\n")
+            .Split('\n')
+            .Max(Line => Line.TrimEnd().Length);
+
+        internal static void WriteDivider()
+        {
+            Console.WriteLine(new string('_', BannerWidth));
+        }
+
+        internal static void WriteBanner()
+        {
+            string[] Array = Banner.MainBanner.Replace("\r\n", "\n").Split('\n');
+            ConsoleColor[] Array2 =
+            [
+                ConsoleColor.Yellow,
+                ConsoleColor.Yellow,
+                ConsoleColor.DarkYellow,
+                ConsoleColor.Gray,
+                ConsoleColor.White,
+                ConsoleColor.DarkGray,
+                ConsoleColor.White,
+                ConsoleColor.DarkGray,
+            ];
+            for (int I = 0; I < Array.Length; I++)
+            {
+                ConsoleColor ForegroundColor = (I < Array2.Length) ? Array2[I] : ConsoleColor.White;
+                ConsoleColor ForegroundColor2 = Console.ForegroundColor;
+                Console.ForegroundColor = ForegroundColor;
+                Console.WriteLine(Array[I].TrimEnd());
+                Console.ForegroundColor = ForegroundColor2;
+            }
+            if (SafeWindowHeight() >= 27)
+            {
+                Console.WriteLine();
+            }
+        }
+
+        internal static void Home()
+        {
+            try
+            {
+                Console.SetCursorPosition(0, 0);
+            }
+            catch (Exception) { }
+        }
+
+        private static uint? OriginalInputMode;
+
+        private const uint EnableMouseInput = 0x0010;
+
+        internal static void EnterFullscreen()
+        {
+            try
+            {
+                // Alternate screen + alternate-scroll off + mouse reporting on.
+                // With reporting off, terminals translate wheel motion into
+                // Up/Down arrow keys in the alternate screen; reporting on
+                // suppresses that fallback (wheel arrives as mouse reports,
+                // which the menu loop ignores).
+                Console.Write(
+                    "\u001b[?1049h\u001b[?1007l\u001b[?1000h\u001b[?1002h\u001b[?1006h"
+                );
+            }
+            catch (Exception) { }
+            CaptureMouse();
+            SetConsoleIcon();
+            ResetScroll();
+        }
+
+        internal static void CaptureMouse()
+        {
+            try
+            {
+                if (OperatingSystem.IsWindows())
+                {
+                    nint StdHandle = GetStdHandle(-10);
+                    if (
+                        StdHandle != IntPtr.Zero
+                        && StdHandle != new IntPtr(-1)
+                        && GetConsoleMode(StdHandle, out uint ConsoleMode)
+                    )
+                    {
+                        OriginalInputMode ??= ConsoleMode;
+                        _ = SetConsoleMode(StdHandle, ConsoleMode | EnableMouseInput);
+                    }
+                }
+            }
+            catch (Exception) { }
+        }
+
+        internal static void ReleaseMouse()
+        {
+            try
+            {
+                Console.Write(
+                    "\u001b[?1000l\u001b[?1002l\u001b[?1003l\u001b[?1006l\u001b[?1015l\u001b[?1004l"
+                );
+            }
+            catch (Exception) { }
+            try
+            {
+                if (OperatingSystem.IsWindows() && OriginalInputMode.HasValue)
+                {
+                    nint StdHandle = GetStdHandle(-10);
+                    if (StdHandle != IntPtr.Zero && StdHandle != new IntPtr(-1))
+                    {
+                        _ = SetConsoleMode(StdHandle, OriginalInputMode.Value);
+                    }
+                    OriginalInputMode = null;
+                }
+            }
+            catch (Exception) { }
+        }
+
+        private static nint BigIcon;
+
+        private static nint SmallIcon;
+
+        private static bool AppUserModelIdSet;
+
+        internal static void SetConsoleIcon()
+        {
+            try
+            {
+                if (!OperatingSystem.IsWindows())
+                {
+                    return;
+                }
+                nint Window = GetConsoleWindow();
+                if (Window == 0)
+                {
+                    return;
+                }
+                if (BigIcon == 0)
+                {
+                    nint Instance = GetModuleHandle(0);
+                    foreach (int GroupId in new[] { 1, 32512 })
+                    {
+                        nint Big = LoadImageW(Instance, (nint)GroupId, 1, 32, 32, 0);
+                        if (Big == 0)
+                        {
+                            continue;
+                        }
+                        BigIcon = Big;
+                        SmallIcon = LoadImageW(Instance, (nint)GroupId, 1, 16, 16, 0);
+                        break;
+                    }
+                }
+                if (BigIcon != 0)
+                {
+                    _ = SendMessageW(Window, 0x0080, 0, SmallIcon == 0 ? BigIcon : SmallIcon);
+                    _ = SendMessageW(Window, 0x0080, 1, BigIcon);
+                }
+                if (!AppUserModelIdSet && SetAppUserModelId(Window))
+                {
+                    AppUserModelIdSet = true;
+                }
+            }
+            catch (Exception) { }
+        }
+
+        private static bool AppUserModelIdFailureLogged;
+
+        private static bool SetAppUserModelId(nint Window)
+        {
+            if (!OperatingSystem.IsWindows())
+            {
+                return false;
+            }
+            try
+            {
+                Guid InterfaceId = new("886d8eeb-8cf2-4446-8d02-cdba1dbdcf99");
+                int Result = SHGetPropertyStoreForWindow(Window, ref InterfaceId, out nint PropertyStore);
+                if (Result != 0 || PropertyStore == 0)
+                {
+                    return false;
+                }
+                IPropertyStoreProxy? Store = null;
+                try
+                {
+                    Store = (IPropertyStoreProxy)Marshal.GetObjectForIUnknown(PropertyStore);
+                    PropertyKey Key = new()
+                    {
+                        FormatId = new Guid("9f4c2855-9f79-4b39-a8d0-e1d42de1d5f3"),
+                        PropertyId = 4,
+                    };
+                    nint StringPointer = Marshal.StringToCoTaskMemUni("dieforyou1217.OpenGate");
+                    try
+                    {
+                        PropVariant Value = new() { VariantType = 31, Pointer = StringPointer };
+                        int SetResult = Store.SetValue(ref Key, ref Value);
+                        int CommitResult = SetResult == 0 ? Store.Commit() : -1;
+                        if (SetResult != 0 || CommitResult != 0)
+                        {
+                            if (!AppUserModelIdFailureLogged)
+                            {
+                                AppUserModelIdFailureLogged = true;
+                                Activity.App.Warning(
+                                    "Setting taskbar identity failed. Set=0x"
+                                        + SetResult.ToString("X8", CultureInfo.InvariantCulture)
+                                        + " Commit=0x"
+                                        + CommitResult.ToString("X8", CultureInfo.InvariantCulture)
+                                        + "."
+                                );
+                            }
+                            return false;
+                        }
+                        return true;
+                    }
+                    finally
+                    {
+                        Marshal.FreeCoTaskMem(StringPointer);
+                    }
+                }
+                finally
+                {
+                    if (Store != null)
+                    {
+                        Marshal.FinalReleaseComObject(Store);
+                    }
+                    else
+                    {
+                        _ = Marshal.Release(PropertyStore);
+                    }
+                }
+            }
+            catch (COMException ComException)
+            {
+                if (!AppUserModelIdFailureLogged)
+                {
+                    AppUserModelIdFailureLogged = true;
+                    Activity.App.Warning(
+                        "Setting taskbar identity failed. Error=0x"
+                            + ComException.HResult.ToString("X8", CultureInfo.InvariantCulture)
+                            + "."
+                    );
+                }
+                return false;
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct PropertyKey
+        {
+            public Guid FormatId;
+            public uint PropertyId;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct PropVariant
+        {
+            public ushort VariantType;
+            public ushort Reserved1;
+            public ushort Reserved2;
+            public ushort Reserved3;
+            public nint Pointer;
+        }
+
+        [ComImport]
+        [Guid("886d8eeb-8cf2-4446-8d02-cdba1dbdcf99")]
+        [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        private interface IPropertyStoreProxy
+        {
+            int GetCount(out uint Count);
+            int GetAt(uint Index, out PropertyKey Key);
+            int GetValue(ref PropertyKey Key, out PropVariant Value);
+            int SetValue(ref PropertyKey Key, ref PropVariant Value);
+            int Commit();
+        }
+
+        [LibraryImport("shell32.dll", SetLastError = true)]
+        private static partial int SHGetPropertyStoreForWindow(
+            nint Window,
+            ref Guid InterfaceId,
+            out nint PropertyStore
+        );
+
+        [LibraryImport("kernel32.dll", EntryPoint = "GetModuleHandleW", SetLastError = true)]
+        private static partial nint GetModuleHandle(nint ModuleName);
+
+        [LibraryImport("kernel32.dll", SetLastError = true)]
+        private static partial nint GetConsoleWindow();
+
+        [LibraryImport("user32.dll", EntryPoint = "LoadImageW", SetLastError = true)]
+        private static partial nint LoadImageW(
+            nint Instance,
+            nint ResourceName,
+            uint Type,
+            int Width,
+            int Height,
+            uint Flags
+        );
+
+        [LibraryImport("user32.dll", EntryPoint = "SendMessageW", SetLastError = true)]
+        private static partial nint SendMessageW(nint Window, uint Message, nint WParam, nint LParam);
+
+        [LibraryImport("kernel32.dll", SetLastError = true)]
+        private static partial nint GetStdHandle(int StandardHandle);
+
+        [LibraryImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static partial bool GetConsoleMode(nint ConsoleHandle, out uint ConsoleMode);
+
+        [LibraryImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static partial bool SetConsoleMode(nint ConsoleHandle, uint ConsoleMode);
+
+        internal static void ExitFullscreen()
+        {
+            ReleaseMouse();
+            try
+            {
+                Console.Write("\u001b[?1049l");
+            }
+            catch (Exception) { }
+        }
+
+        internal static int SafeWindowTop()
+        {
+            try
+            {
+                return OperatingSystem.IsWindows() ? Console.WindowTop : 0;
+            }
+            catch (Exception)
+            {
+                return 0;
+            }
+        }
+
+        internal static void ResetScroll()
+        {
+            try
+            {
+                if (OperatingSystem.IsWindows())
+                {
+                    Console.WindowTop = 0;
+                    Console.SetWindowPosition(0, 0);
+                }
+            }
+            catch (Exception) { }
+            try
+            {
+                Console.SetCursorPosition(0, 0);
+            }
+            catch (Exception) { }
+        }
+
+        internal static void WriteStatus(string StatusText, ConsoleColor StatusColor)
+        {
+            ConsoleColor ForegroundColor = Console.ForegroundColor;
+            Console.ForegroundColor = StatusColor;
+            Console.WriteLine(StatusText);
+            Console.ForegroundColor = ForegroundColor;
+            Console.WriteLine();
+        }
+
+        internal static void WriteHint()
+        {
+            ConsoleColor ForegroundColor = Console.ForegroundColor;
+            Console.ForegroundColor = ConsoleColor.DarkGray;
+            Console.Write("Use ");
+            Console.ForegroundColor = ConsoleColor.White;
+            Console.Write("Up");
+            Console.ForegroundColor = ConsoleColor.DarkGray;
+            Console.Write(" / ");
+            Console.ForegroundColor = ConsoleColor.Yellow;
+            Console.Write("Down");
+            Console.ForegroundColor = ConsoleColor.DarkGray;
+            Console.Write(" arrows and ");
+            Console.ForegroundColor = ConsoleColor.DarkYellow;
+            Console.Write("Enter");
+            Console.ForegroundColor = ConsoleColor.DarkGray;
+            Console.WriteLine(" to select.");
+            if (!IsCompactLayout())
+            {
+                Console.WriteLine();
+            }
+            Console.ForegroundColor = ForegroundColor;
+        }
+
+        internal static void WriteVersionLine(Status ServerStatus, Status TunnelStatus)
+        {
+            ConsoleColor ForegroundColor = Console.ForegroundColor;
+            Console.ForegroundColor = ConsoleColor.DarkGray;
+            Console.Write("Version: ");
+            Console.ForegroundColor = ConsoleColor.Cyan;
+            Console.Write(GetVersionText());
+            Console.ForegroundColor = ConsoleColor.DarkGray;
+            Console.Write(" | ");
+            Console.ForegroundColor = ConsoleColor.DarkGray;
+            Console.Write("Type: ");
+            Console.ForegroundColor = GetBuildTypeColor();
+            Console.Write(GetBuildType());
+            Console.ForegroundColor = ForegroundColor;
+            Console.WriteLine();
+            Console.WriteLine();
+            WriteStatusLine("Server Status", ServerStatus);
+            WriteStatusLine("Tunnel Status", TunnelStatus);
+        }
+
+        private static void WriteStatusLine(string StatusLabel, Status Part)
+        {
+            ConsoleColor ForegroundColor = Console.ForegroundColor;
+            Console.ForegroundColor = ConsoleColor.DarkGray;
+            Console.Write(StatusLabel);
+            Console.Write(": ");
+            WriteStatusPart(Part);
+            Console.ForegroundColor = ForegroundColor;
+            Console.WriteLine();
+        }
+
+        private static void WriteStatusPart(Status Part)
+        {
+            ConsoleColor ForegroundColor = Console.ForegroundColor;
+            Console.ForegroundColor = Part.Color;
+            Console.Write(Part.Label);
+            if (!string.IsNullOrWhiteSpace(Part.Detail))
+            {
+                Console.ForegroundColor = ConsoleColor.DarkGray;
+                Console.Write(" (");
+                if (!string.IsNullOrWhiteSpace(Part.DetailLabel))
+                {
+                    Console.Write(Part.DetailLabel);
+                    Console.Write(' ');
+                }
+                Console.ForegroundColor = ConsoleColor.Cyan;
+                Console.Write(Part.Detail);
+                Console.ForegroundColor = ConsoleColor.DarkGray;
+                Console.Write(')');
+            }
+            Console.ForegroundColor = ForegroundColor;
+        }
+
+        internal static void WriteCredits()
+        {
+            ConsoleColor ForegroundColor = Console.ForegroundColor;
+            Console.WriteLine();
+            Console.ForegroundColor = ConsoleColor.DarkGray;
+            Console.Write("Github Repository: ");
+            Console.ForegroundColor = ConsoleColor.Cyan;
+            Console.WriteLine("https://github.com/dieforyou1217/Open-Gate");
+            Console.ForegroundColor = ConsoleColor.DarkGray;
+            Console.Write("Guns.lol: ");
+            Console.ForegroundColor = ConsoleColor.Cyan;
+            Console.WriteLine("https://guns.lol/dieforyou1217");
+            Console.ForegroundColor = ForegroundColor;
+        }
+
+        internal static string GetVersionText()
+        {
+            string? Text = Assembly
+                .GetExecutingAssembly()
+                .GetCustomAttribute<AssemblyInformationalVersionAttribute>()
+                ?.InformationalVersion;
+            if (string.IsNullOrWhiteSpace(Text))
+            {
+                return "Unknown";
+            }
+            int Num = Text.IndexOf('+');
+            return Num < 0 ? Text : Text[..Num];
+        }
+
+        private static string GetBuildType()
+        {
+            return "Release";
+        }
+
+        private static ConsoleColor GetBuildTypeColor()
+        {
+            return ConsoleColor.Green;
+        }
     }
 }
