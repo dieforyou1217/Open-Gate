@@ -42,6 +42,7 @@ if exist "%OutputRoot%\Cache" (
     rmdir /s /q "%OutputRoot%\Cache"
     if exist "%OutputRoot%\Cache" (
         echo [ERROR] Failed to remove cache: %OutputRoot%\Cache
+        echo         Close any running Open-Gate processes and try again.
         goto Fail
     )
 )
@@ -51,6 +52,7 @@ if exist "%OutputRoot%\Debug" (
     rmdir /s /q "%OutputRoot%\Debug"
     if exist "%OutputRoot%\Debug" (
         echo [ERROR] Failed to remove Debug output: %OutputRoot%\Debug
+        echo         Close any running Open-Gate processes and try again.
         goto Fail
     )
 )
@@ -60,8 +62,19 @@ if exist "%OutputRoot%\Release" (
     rmdir /s /q "%OutputRoot%\Release"
     if exist "%OutputRoot%\Release" (
         echo [ERROR] Failed to remove Release output: %OutputRoot%\Release
+        echo         Close any running Open-Gate processes and try again.
         goto Fail
     )
+)
+
+if exist "%OutputRoot%\ServerBuild" (
+    echo [INFO] Removing old server build output...
+    rmdir /s /q "%OutputRoot%\ServerBuild"
+)
+
+if exist "%OutputRoot%\ServerPublish" (
+    echo [INFO] Removing old server publish output...
+    rmdir /s /q "%OutputRoot%\ServerPublish"
 )
 
 echo.
@@ -114,4 +127,3 @@ echo [FAILED] Build did not complete.
 echo.
 pause
 exit /b 1
-
