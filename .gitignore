@@ -13,3 +13,6 @@ Testing/Cache/
 # OS Files
 .DS_Store
 Thumbs.db
+
+# Extra
+AGENTS.md
