@@ -12,7 +12,7 @@ One gateway, every intelligence.
 
 1. **Download and run** `Open-Gate.exe`.
 2. **Start the server** — select **[1] Start Server**. The local endpoint is copied to your clipboard.
-3. **(Optional) Start a tunnel** — select **[3] Start Tunnel**. The public endpoint is copied to your clipboard; the first tunnel start downloads `cloudflared` (~56 MB) automatically.
+3. **Start a tunnel** — select **[3] Start Tunnel**. The public endpoint is copied to your clipboard; the first tunnel start downloads `cloudflared` (~56 MB) automatically.
 
    > **Note:** Anyone with the tunnel URL can read any file Open-Gate can access on this PC. Treat the URL like a password, and disconnect the tunnel when you are finished.
 
@@ -22,3 +22,10 @@ One gateway, every intelligence.
 | --- | --- | --- |
 | **Local** | `http://127.0.0.1:8010/mcp` | Your MCP client runs on the same PC |
 | **Tunnel** | `https://<generated-host>/mcp` | Your MCP client is remote (for example, ChatGPT) |
+
+## Security
+
+- The local endpoint accepts loopback and tunnel-host requests only; browser requests must also send a same-host `Origin`.
+- Anyone who obtains the tunnel URL can read any file Open-Gate can access on this PC. Treat the URL like a password, and disconnect the tunnel when you are finished.
+- Use **Configure Permissions** to restrict what `Read-File` can do: disable individual modes or search, block sensitive filenames (such as `.env` files and private keys), disallow network paths or hidden/system files, and control symlink following. Changes apply immediately.
+- On first tunnel start, Open-Gate downloads a pinned `cloudflared` binary and verifies its SHA-256 hash before running it. A `cloudflared` found beside the executable or on `PATH` is used only if it matches the pinned hash.
