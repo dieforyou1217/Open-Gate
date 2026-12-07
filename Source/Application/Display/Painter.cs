@@ -111,15 +111,6 @@ namespace OpenGate.Display
             }
         }
 
-        internal static void Home()
-        {
-            try
-            {
-                Console.SetCursorPosition(0, 0);
-            }
-            catch (Exception) { }
-        }
-
         private static uint? OriginalInputMode;
 
         private const uint EnableMouseInput = 0x0010;
@@ -542,7 +533,11 @@ namespace OpenGate.Display
 
         private static string GetBuildType()
         {
+#if DEBUG
+            return "Debug";
+#else
             return "Release";
+#endif
         }
 
         private static ConsoleColor GetBuildTypeColor()
