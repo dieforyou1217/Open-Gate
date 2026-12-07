@@ -7,3 +7,18 @@ One gateway, every intelligence.
 ## Prerequisites
 
 - **Windows 10 or 11 (64-bit)** — Open-Gate is currently Windows-only.
+
+## Quick Start
+
+1. **Download and run** `Open-Gate.exe`.
+2. **Start the server** — select **[1] Start Server**. The local endpoint is copied to your clipboard.
+3. **(Optional) Start a tunnel** — select **[3] Start Tunnel**. The public endpoint is copied to your clipboard; the first tunnel start downloads `cloudflared` (~56 MB) automatically.
+
+   > **Note:** Anyone with the tunnel URL can read any file Open-Gate can access on this PC. Treat the URL like a password, and disconnect the tunnel when you are finished.
+
+4. **Connect your client** — add the copied URL as a custom MCP connector in your MCP client (for example, ChatGPT) and connect.
+
+| Connection | Endpoint | Use when |
+| --- | --- | --- |
+| **Local** | `http://127.0.0.1:8010/mcp` | Your MCP client runs on the same PC |
+| **Tunnel** | `https://<generated-host>/mcp` | Your MCP client is remote (for example, ChatGPT) |
