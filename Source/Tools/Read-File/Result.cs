@@ -13,7 +13,7 @@ namespace OpenGate.Tools.ReadFile
         [Description("File size in bytes.")]
         public long FileSizeBytes { get; set; }
 
-        [Description("Encoding detected or applied for decoding.")]
+        [Description("Encoding detected or applied for decoding; Binary in Bytes mode.")]
         public string Encoding { get; set; } = string.Empty;
 
         [Description("Format applied to the returned content.")]
@@ -37,10 +37,9 @@ namespace OpenGate.Tools.ReadFile
         [Description("Number of bytes in the returned content, when the mode is byte-based.")]
         public long? BytesReturned { get; set; }
 
-        [Description("Total lines in the file, when counted.")]
-        public long? TotalLineCount { get; set; }
-
-        [Description("Whether the returned content was cut short by a limit.")]
+        [Description(
+            "Whether the returned content was cut short by a limit. NextStartLine or NextStartByte gives the offset to continue from, when applicable."
+        )]
         public bool Truncated { get; set; }
 
         [Description(
@@ -53,7 +52,9 @@ namespace OpenGate.Tools.ReadFile
         )]
         public long? NextStartByte { get; set; }
 
-        [Description("Number of matches found, in Search mode.")]
+        [Description(
+            "Matches found within the scan limits, in Search mode; when Numbered output is truncated by the output limit, the matches actually returned."
+        )]
         public int? MatchCount { get; set; }
 
         [Description("SHA-256 hash of the full file, when requested.")]

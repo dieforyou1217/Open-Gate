@@ -17,7 +17,10 @@ namespace OpenGate
                 {
                     return true;
                 }
-                Thread.Sleep(100);
+                if (Attempt < 5)
+                {
+                    Thread.Sleep(100);
+                }
             }
             return false;
         }

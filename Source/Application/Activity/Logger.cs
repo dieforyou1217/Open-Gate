@@ -29,13 +29,13 @@ namespace OpenGate.Activity
 
             public void Log<TState>(
                 LogLevel LogLevel,
-                EventId EventId,
+                EventId EventID,
                 TState State,
                 Exception? ExceptionObject,
                 Func<TState, Exception?, string> Formatter
             )
             {
-                if (!IsEnabled(LogLevel) || string.Equals(EventId.Name, "HostingEnvironment", StringComparison.Ordinal))
+                if (!IsEnabled(LogLevel) || string.Equals(EventID.Name, "HostingEnvironment", StringComparison.Ordinal))
                 {
                     return;
                 }

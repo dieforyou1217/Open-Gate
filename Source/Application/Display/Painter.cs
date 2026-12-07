@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.Marshalling;
 
 [assembly: DisableRuntimeMarshalling]
 
@@ -68,10 +69,10 @@ namespace OpenGate.Display
 
         internal static bool IsCompactLayout()
         {
-            // The full menu (banner + options + spaced footer) needs ~31
+            // The full menu (banner + options + spaced footer) needs ~33
             // rows. Below that, keep the ASCII banner but compress only the
             // blank spacer lines so nothing is clipped off the top.
-            return SafeWindowHeight() < 31;
+            return SafeWindowHeight() < 33;
         }
 
         private static readonly int BannerWidth = Banner.MainBanner.Replace("\r\n", "\n")
@@ -183,7 +184,7 @@ namespace OpenGate.Display
 
         private static nint SmallIcon;
 
-        private static bool AppUserModelIdSet;
+        private static bool AppUserModelIDSet;
 
         internal static void SetConsoleIcon()
         {
@@ -201,15 +202,15 @@ namespace OpenGate.Display
                 if (BigIcon == 0)
                 {
                     nint Instance = GetModuleHandle(0);
-                    foreach (int GroupId in new[] { 1, 32512 })
+                    foreach (int GroupID in new[] { 1, 32512 })
                     {
-                        nint Big = LoadImageW(Instance, (nint)GroupId, 1, 32, 32, 0);
+                        nint Big = LoadImageW(Instance, (nint)GroupID, 1, 32, 32, 0);
                         if (Big == 0)
                         {
                             continue;
                         }
                         BigIcon = Big;
-                        SmallIcon = LoadImageW(Instance, (nint)GroupId, 1, 16, 16, 0);
+                        SmallIcon = LoadImageW(Instance, (nint)GroupID, 1, 16, 16, 0);
                         break;
                     }
                 }
@@ -218,17 +219,17 @@ namespace OpenGate.Display
                     _ = SendMessageW(Window, 0x0080, 0, SmallIcon == 0 ? BigIcon : SmallIcon);
                     _ = SendMessageW(Window, 0x0080, 1, BigIcon);
                 }
-                if (!AppUserModelIdSet && SetAppUserModelId(Window))
+                if (!AppUserModelIDSet && SetAppUserModelID(Window))
                 {
-                    AppUserModelIdSet = true;
+                    AppUserModelIDSet = true;
                 }
             }
             catch (Exception) { }
         }
 
-        private static bool AppUserModelIdFailureLogged;
+        private static bool AppUserModelIDFailureLogged;
 
-        private static bool SetAppUserModelId(nint Window)
+        private static bool SetAppUserModelID(nint Window)
         {
             if (!OperatingSystem.IsWindows())
             {
@@ -236,66 +237,50 @@ namespace OpenGate.Display
             }
             try
             {
-                Guid InterfaceId = new("886d8eeb-8cf2-4446-8d02-cdba1dbdcf99");
-                int Result = SHGetPropertyStoreForWindow(Window, ref InterfaceId, out nint PropertyStore);
-                if (Result != 0 || PropertyStore == 0)
+                Guid InterfaceID = new("886d8eeb-8cf2-4446-8d02-cdba1dbdcf99");
+                int Result = SHGetPropertyStoreForWindow(Window, ref InterfaceID, out IPropertyStoreProxy? Store);
+                if (Result != 0 || Store == null)
                 {
                     return false;
                 }
-                IPropertyStoreProxy? Store = null;
+                PropertyKey Key = new()
+                {
+                    FormatID = new Guid("9f4c2855-9f79-4b39-a8d0-e1d42de1d5f3"),
+                    PropertyID = 4,
+                };
+                nint StringPointer = Marshal.StringToCoTaskMemUni("dieforyou1217.OpenGate");
                 try
                 {
-                    Store = (IPropertyStoreProxy)Marshal.GetObjectForIUnknown(PropertyStore);
-                    PropertyKey Key = new()
+                    PropVariant Value = new() { VariantType = 31, Pointer = StringPointer };
+                    int SetResult = Store.SetValue(ref Key, ref Value);
+                    int CommitResult = SetResult == 0 ? Store.Commit() : -1;
+                    if (SetResult != 0 || CommitResult != 0)
                     {
-                        FormatId = new Guid("9f4c2855-9f79-4b39-a8d0-e1d42de1d5f3"),
-                        PropertyId = 4,
-                    };
-                    nint StringPointer = Marshal.StringToCoTaskMemUni("dieforyou1217.OpenGate");
-                    try
-                    {
-                        PropVariant Value = new() { VariantType = 31, Pointer = StringPointer };
-                        int SetResult = Store.SetValue(ref Key, ref Value);
-                        int CommitResult = SetResult == 0 ? Store.Commit() : -1;
-                        if (SetResult != 0 || CommitResult != 0)
+                        if (!AppUserModelIDFailureLogged)
                         {
-                            if (!AppUserModelIdFailureLogged)
-                            {
-                                AppUserModelIdFailureLogged = true;
-                                Activity.App.Warning(
-                                    "Setting taskbar identity failed. Set=0x"
-                                        + SetResult.ToString("X8", CultureInfo.InvariantCulture)
-                                        + " Commit=0x"
-                                        + CommitResult.ToString("X8", CultureInfo.InvariantCulture)
-                                        + "."
-                                );
-                            }
-                            return false;
+                            AppUserModelIDFailureLogged = true;
+                            Activity.App.Warning(
+                                "Setting taskbar identity failed. Set=0x"
+                                    + SetResult.ToString("X8", CultureInfo.InvariantCulture)
+                                    + " Commit=0x"
+                                    + CommitResult.ToString("X8", CultureInfo.InvariantCulture)
+                                    + "."
+                            );
                         }
-                        return true;
+                        return false;
                     }
-                    finally
-                    {
-                        Marshal.FreeCoTaskMem(StringPointer);
-                    }
+                    return true;
                 }
                 finally
                 {
-                    if (Store != null)
-                    {
-                        Marshal.FinalReleaseComObject(Store);
-                    }
-                    else
-                    {
-                        _ = Marshal.Release(PropertyStore);
-                    }
+                    Marshal.FreeCoTaskMem(StringPointer);
                 }
             }
             catch (COMException ComException)
             {
-                if (!AppUserModelIdFailureLogged)
+                if (!AppUserModelIDFailureLogged)
                 {
-                    AppUserModelIdFailureLogged = true;
+                    AppUserModelIDFailureLogged = true;
                     Activity.App.Warning(
                         "Setting taskbar identity failed. Error=0x"
                             + ComException.HResult.ToString("X8", CultureInfo.InvariantCulture)
@@ -311,14 +296,14 @@ namespace OpenGate.Display
         }
 
         [StructLayout(LayoutKind.Sequential)]
-        private struct PropertyKey
+        internal struct PropertyKey
         {
-            public Guid FormatId;
-            public uint PropertyId;
+            public Guid FormatID;
+            public uint PropertyID;
         }
 
         [StructLayout(LayoutKind.Sequential)]
-        private struct PropVariant
+        internal struct PropVariant
         {
             public ushort VariantType;
             public ushort Reserved1;
@@ -327,23 +312,32 @@ namespace OpenGate.Display
             public nint Pointer;
         }
 
-        [ComImport]
+        [GeneratedComInterface]
         [Guid("886d8eeb-8cf2-4446-8d02-cdba1dbdcf99")]
         [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-        private interface IPropertyStoreProxy
+        internal partial interface IPropertyStoreProxy
         {
+            [PreserveSig]
             int GetCount(out uint Count);
+
+            [PreserveSig]
             int GetAt(uint Index, out PropertyKey Key);
+
+            [PreserveSig]
             int GetValue(ref PropertyKey Key, out PropVariant Value);
+
+            [PreserveSig]
             int SetValue(ref PropertyKey Key, ref PropVariant Value);
+
+            [PreserveSig]
             int Commit();
         }
 
         [LibraryImport("shell32.dll", SetLastError = true)]
         private static partial int SHGetPropertyStoreForWindow(
             nint Window,
-            ref Guid InterfaceId,
-            out nint PropertyStore
+            ref Guid InterfaceID,
+            out IPropertyStoreProxy? PropertyStore
         );
 
         [LibraryImport("kernel32.dll", EntryPoint = "GetModuleHandleW", SetLastError = true)]
@@ -415,6 +409,42 @@ namespace OpenGate.Display
             }
             catch (Exception) { }
         }
+
+
+        internal static void ApplyAttributes(int Row, int Column, int Count, ConsoleColor Foreground)
+        {
+            nint StdHandle = GetStdHandle(-11);
+            if (StdHandle == 0 || StdHandle == new IntPtr(-1) || Count <= 0)
+            {
+                return;
+            }
+            ushort[] Attributes = new ushort[Count];
+            Array.Fill(Attributes, (ushort)Foreground);
+            _ = WriteConsoleOutputAttribute(
+                StdHandle,
+                Attributes,
+                (uint)Count,
+                new COORD { X = (short)Column, Y = (short)Row },
+                out _
+            );
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct COORD
+        {
+            public short X;
+            public short Y;
+        }
+
+        [LibraryImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static partial bool WriteConsoleOutputAttribute(
+            nint ConsoleOutput,
+            ushort[] Buffer,
+            uint Length,
+            COORD ReadCoordinate,
+            out uint AttributesWritten
+        );
 
         internal static void WriteStatus(string StatusText, ConsoleColor StatusColor)
         {

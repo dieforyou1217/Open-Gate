@@ -4,24 +4,39 @@ namespace OpenGate.Server.Configuration
     {
         public int DefaultLineCount { get; set; } = 400;
 
-        public int MaxLineCount { get; set; } = 400;
-
         public int DefaultByteCount { get; set; } = 8192;
-
-        public int MaxByteCount { get; set; } = 65536;
 
         public int DefaultMaxScanBytes { get; set; } = 16 * 1024 * 1024;
 
-        public int MaxScanBytes { get; set; } = 128 * 1024 * 1024;
-
         public int DefaultMaxOutputCharacters { get; set; } = 50000;
 
-        public int MaxOutputCharacters { get; set; } = 200000;
-
         public int DefaultMaxMatches { get; set; } = 200;
+    }
 
-        public int MaxMatches { get; set; } = 1000;
+    internal sealed class ReadFilePermissionSettings
+    {
+        public bool AllowSearch { get; set; } = true;
 
-        public int SearchContextMaxLines { get; set; } = 20;
+        public bool AllowSHA256 { get; set; } = true;
+
+        public bool AllowTailMode { get; set; } = true;
+
+        public bool AllowTextMode { get; set; } = true;
+
+        public bool AllowByteReads { get; set; } = true;
+
+        public bool AllowLinesMode { get; set; } = true;
+
+        public bool AllowMetadata { get; set; } = true;
+
+        public bool AllowNetworkPaths { get; set; } = true;
+
+        public bool AllowRegex { get; set; } = true;
+
+        public bool BlockSensitiveFiles { get; set; }
+
+        public bool AllowHiddenOrSystemFiles { get; set; } = true;
+
+        public bool FollowLinks { get; set; } = true;
     }
 }

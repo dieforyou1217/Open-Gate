@@ -44,6 +44,7 @@ namespace OpenGate.Tunnel
         )
         {
             Exception? LastException = null;
+            int NonRateLimitFailures = 0;
             DateTime Deadline = DateTime.UtcNow + Timeout;
             for (int Attempt = 1; ; Attempt++)
             {
@@ -60,7 +61,12 @@ namespace OpenGate.Tunnel
                     return await StartOnceAsync(LocalURL, Remaining, CancellationToken);
                 }
                 catch (Exception Ex) when (
-                    (Ex is InvalidOperationException or TimeoutException)
+                    (
+                        Ex is InvalidOperationException
+                            or TimeoutException
+                            or HttpRequestException
+                            or IOException
+                    )
                     && !CancellationToken.IsCancellationRequested
                 )
                 {
@@ -70,6 +76,17 @@ namespace OpenGate.Tunnel
                     bool RateLimited =
                         Ex.Message.Contains("429", StringComparison.Ordinal)
                         || Ex.Message.Contains("provisioning failed", StringComparison.OrdinalIgnoreCase);
+                    if (!RateLimited)
+                    {
+                        // Deterministic failures (bad binary, repeated early
+                        // exit) do not heal by retrying until the deadline;
+                        // fail fast so the user sees the real error.
+                        NonRateLimitFailures++;
+                        if (NonRateLimitFailures >= 3)
+                        {
+                            throw;
+                        }
+                    }
                     TimeSpan Delay = RateLimited
                         ? TimeSpan.FromSeconds(Attempt * 10)
                         : TimeSpan.FromSeconds(Attempt);
@@ -211,6 +228,15 @@ namespace OpenGate.Tunnel
                 await TunnelProcess.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(3L));
             }
             catch (Exception) { }
+            try
+            {
+                if (!TunnelProcess.HasExited)
+                {
+                    TunnelProcess.Kill(entireProcessTree: true);
+                    await TunnelProcess.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(1L));
+                }
+            }
+            catch (Exception) { }
             TunnelProcess.Dispose();
         }
 
@@ -274,28 +300,51 @@ namespace OpenGate.Tunnel
             string Text2 = Path.Combine(Path.GetTempPath(), "Open-Gate");
             _ = Directory.CreateDirectory(Text2);
             string TargetPath = Path.Combine(Text2, "cloudflared.exe");
-            string? Text = LocateCloudflared();
-            if (
-                Text != null
-                && !string.Equals(Text, TargetPath, StringComparison.OrdinalIgnoreCase)
-            )
+            HashSet<string> SeenCandidates = new(StringComparer.OrdinalIgnoreCase);
+            foreach (string Candidate in GetCloudflaredCandidates(TargetPath))
             {
-                return Text;
-            }
-            if (File.Exists(TargetPath))
-            {
-                if (MatchesPinnedCloudflaredHash(TargetPath))
+                if (!SeenCandidates.Add(Candidate) || !File.Exists(Candidate))
                 {
-                    return TargetPath;
+                    continue;
                 }
-                App.Warning(
-                    "Cached cloudflared failed SHA-256 verification. Downloading the pinned version."
-                );
+                bool MatchesPinnedHash;
                 try
                 {
-                    File.Delete(TargetPath);
+                    MatchesPinnedHash = MatchesPinnedCloudflaredHash(Candidate);
                 }
-                catch (Exception) { }
+                catch (Exception Ex)
+                    when (Ex is IOException
+                        or UnauthorizedAccessException
+                        or ArgumentException
+                        or NotSupportedException)
+                {
+                    App.Warning(
+                        $"Ignored cloudflared at '{Candidate}' because it could not be verified: "
+                            + Ex.Message
+                    );
+                    continue;
+                }
+                if (MatchesPinnedHash)
+                {
+                    return Candidate;
+                }
+                App.Warning(
+                    $"Ignored cloudflared at '{Candidate}' because it does not match the pinned SHA-256 hash."
+                );
+                if (string.Equals(Candidate, TargetPath, StringComparison.OrdinalIgnoreCase))
+                {
+                    try
+                    {
+                        File.Delete(TargetPath);
+                    }
+                    catch (Exception Ex)
+                        when (Ex is IOException or UnauthorizedAccessException)
+                    {
+                        App.Warning(
+                            "Could not delete the unverified cached cloudflared: " + Ex.Message
+                        );
+                    }
+                }
             }
             App.Info("cloudflared not found. Downloading pinned version " + CloudflaredVersion + ".");
             string TemporaryPath = TargetPath + ".download";
@@ -336,57 +385,40 @@ namespace OpenGate.Tunnel
             return string.Equals(Hash, CloudflaredSHA256, StringComparison.OrdinalIgnoreCase);
         }
 
-        private static string? LocateCloudflared()
+        private static IEnumerable<string> GetCloudflaredCandidates(string TargetPath)
         {
-            string[] Array = !OperatingSystem.IsWindows()
-                ? ["cloudflared"]
-                : ["cloudflared.exe", "cloudflared"];
-            string BaseDirectory = AppContext.BaseDirectory;
-            string[] Array2 = Array;
-            foreach (string CandidateName in Array2)
+            string[] Names = OperatingSystem.IsWindows()
+                ? ["cloudflared.exe", "cloudflared"]
+                : ["cloudflared"];
+            foreach (string CandidateName in Names)
             {
-                string Text = Path.Combine(BaseDirectory, CandidateName);
-                if (File.Exists(Text))
-                {
-                    return Text;
-                }
+                yield return Path.Combine(AppContext.BaseDirectory, CandidateName);
             }
-            string Text2 = Path.Combine(
-                Path.GetTempPath(),
-                "Open-Gate",
-                OperatingSystem.IsWindows() ? "cloudflared.exe" : "cloudflared"
-            );
-            if (File.Exists(Text2))
-            {
-                return Text2;
-            }
+            yield return TargetPath;
             string? EnvironmentVariable = Environment.GetEnvironmentVariable("PATH");
             if (string.IsNullOrWhiteSpace(EnvironmentVariable))
             {
-                return null;
+                yield break;
             }
-            char[] Separator = [Path.PathSeparator];
-            Array2 = EnvironmentVariable.Split(
-                Separator,
+            foreach (string DirectoryName in EnvironmentVariable.Split(
+                Path.PathSeparator,
                 StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries
-            );
-            foreach (string DirectoryName in Array2)
+            ))
             {
-                string[] Array3 = Array;
-                foreach (string CandidateFileName in Array3)
+                foreach (string CandidateFileName in Names)
                 {
+                    string? Candidate = null;
                     try
                     {
-                        string Text3 = Path.Combine(DirectoryName, CandidateFileName);
-                        if (File.Exists(Text3))
-                        {
-                            return Text3;
-                        }
+                        Candidate = Path.Combine(DirectoryName, CandidateFileName);
                     }
                     catch (Exception) { }
+                    if (Candidate != null)
+                    {
+                        yield return Candidate;
+                    }
                 }
             }
-            return null;
         }
     }
 }

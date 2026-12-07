@@ -22,11 +22,11 @@ namespace OpenGate.Menu
             Status TunnelStatus
         )
         {
-            return Run(MenuOptions, SelectedIndex =>
+            return Run(MenuOptions, (SelectedIndex, Options) =>
             {
                 RenderMenu(
                     HeaderText,
-                    MenuOptions,
+                    Options,
                     ShowBanner,
                     SelectedIndex,
                     ServerStatus,
@@ -42,11 +42,11 @@ namespace OpenGate.Menu
             Status TunnelStatus
         )
         {
-            return Run(MenuOptions, SelectedIndex =>
+            return Run(MenuOptions, (SelectedIndex, Options) =>
             {
                 RenderNotice(
                     ScreenNotice,
-                    MenuOptions,
+                    Options,
                     SelectedIndex,
                     ServerStatus,
                     TunnelStatus
@@ -54,18 +54,97 @@ namespace OpenGate.Menu
             });
         }
 
-        private static Option Run(IReadOnlyList<Option> MenuOptions, Action<int> Render)
+        internal static Option ShowInteractiveMenu(
+            string HeaderText,
+            Func<IReadOnlyList<Option>> GetOptions,
+            Func<Option, bool> HandleEnter,
+            Status ServerStatus,
+            Status TunnelStatus
+        )
+        {
+            return Run(
+                GetOptions(),
+                (SelectedIndex, Options) =>
+                {
+                    RenderMenu(
+                        HeaderText,
+                        Options,
+                        ShowBanner: false,
+                        SelectedIndex,
+                        ServerStatus,
+                        TunnelStatus
+                    );
+                },
+                HandleEnter,
+                GetOptions
+            );
+        }
+
+        internal static void ShowProgress(string Title, Task Operation)
+        {
+            // Long-running actions (tunnel start can take seconds) must not
+            // leave the user staring at the blank main console buffer after
+            // the menu exits fullscreen. Stay in the alternate screen, paint
+            // the title once, then rewrite only the spinner line in place
+            // each tick: full-screen redraws every 100 ms flicker and smear.
+            // Faults surface through the caller's await, not here.
+            Painter.EnterFullscreen();
+            Painter.SetCursorVisible(IsVisible: false);
+            try
+            {
+                Painter.ClearScreen();
+                Painter.WriteStatus(Title, ConsoleColor.Yellow);
+                int SpinnerRow = Math.Min(2, Math.Max(0, Painter.SafeWindowHeight() - 1));
+                long StartedAt = Environment.TickCount64;
+                char[] Spinner = ['|', '/', '-', '\\'];
+                while (true)
+                {
+                    long ElapsedMs = Environment.TickCount64 - StartedAt;
+                    char Frame = Spinner[(int)(ElapsedMs / 200 % 4)];
+                    string Line = $"{Frame} Elapsed {ElapsedMs / 1000}s";
+                    try
+                    {
+                        Console.SetCursorPosition(0, SpinnerRow);
+                        Console.Write(Line.PadRight(Math.Min(40, Painter.SafeWindowWidth())));
+                    }
+                    catch (Exception Ex) when (Ex is IOException or ArgumentOutOfRangeException)
+                    {
+                        // Terminal too small or gone; stop animating but let
+                        // the caller's await observe the real result.
+                        break;
+                    }
+                    if (Operation.IsCompleted)
+                    {
+                        break;
+                    }
+                    Thread.Sleep(100);
+                }
+            }
+            finally
+            {
+                Painter.SetCursorVisible(IsVisible: true);
+                Painter.ExitFullscreen();
+            }
+        }
+
+        private static Option Run(
+            IReadOnlyList<Option> MenuOptions,
+            Action<int, IReadOnlyList<Option>> Render,
+            Func<Option, bool>? EnterHandler = null,
+            Func<IReadOnlyList<Option>>? OptionsProvider = null
+        )
         {
             if (MenuOptions.Count == 0)
             {
                 throw new ArgumentException("At least one menu option is required.", nameof(MenuOptions));
             }
+            IReadOnlyList<Option> CurrentOptions = MenuOptions;
             int Num = 0;
             Painter.SetCursorVisible(IsVisible: false);
             Painter.EnterFullscreen();
             try
             {
-                Render(Num);
+                Render(Num, CurrentOptions);
                 int LastWidth = Painter.SafeWindowWidth();
                 int LastHeight = Painter.SafeWindowHeight();
                 while (true)
@@ -77,11 +156,11 @@ namespace OpenGate.Menu
                     }
                     catch (InvalidOperationException)
                     {
-                        return MenuOptions[MenuOptions.Count - 1];
+                        return CurrentOptions[CurrentOptions.Count - 1];
                     }
                     catch (IOException)
                     {
-                        return MenuOptions[MenuOptions.Count - 1];
+                        return CurrentOptions[CurrentOptions.Count - 1];
                     }
                     if (!HasKey)
                     {
@@ -93,7 +172,15 @@ namespace OpenGate.Menu
                         {
                             LastWidth = Width;
                             LastHeight = Height;
-                            Render(Num);
+                            if (OptionsProvider != null)
+                            {
+                                CurrentOptions = OptionsProvider();
+                                if (Num >= CurrentOptions.Count)
+                                {
+                                    Num = CurrentOptions.Count - 1;
+                                }
+                            }
+                            Render(Num, CurrentOptions);
                         }
                         Thread.Sleep(50);
                         continue;
@@ -105,30 +192,47 @@ namespace OpenGate.Menu
                     }
                     catch (InvalidOperationException)
                     {
-                        return MenuOptions[MenuOptions.Count - 1];
+                        return CurrentOptions[CurrentOptions.Count - 1];
                     }
                     catch (IOException)
                     {
-                        return MenuOptions[MenuOptions.Count - 1];
+                        return CurrentOptions[CurrentOptions.Count - 1];
                     }
                     if (ConsoleKeyInfo.Key == ConsoleKey.UpArrow)
                     {
-                        Num = (Num - 1 + MenuOptions.Count) % MenuOptions.Count;
-                        Render(Num);
+                        Num = (Num - 1 + CurrentOptions.Count) % CurrentOptions.Count;
+                        Render(Num, CurrentOptions);
                     }
                     else if (ConsoleKeyInfo.Key == ConsoleKey.DownArrow)
                     {
-                        Num = (Num + 1) % MenuOptions.Count;
-                        Render(Num);
+                        Num = (Num + 1) % CurrentOptions.Count;
+                        Render(Num, CurrentOptions);
                     }
                     else if (ConsoleKeyInfo.Key == ConsoleKey.Enter)
                     {
-                        break;
+                        if (EnterHandler == null)
+                        {
+                            break;
+                        }
+                        Option SelectedOption = CurrentOptions[Num];
+                        if (!EnterHandler(SelectedOption))
+                        {
+                            return SelectedOption;
+                        }
+                        if (OptionsProvider != null)
+                        {
+                            CurrentOptions = OptionsProvider();
+                            if (Num >= CurrentOptions.Count)
+                            {
+                                Num = CurrentOptions.Count - 1;
+                            }
+                        }
+                        Render(Num, CurrentOptions);
                     }
                     // All other input (including mouse reports) is ignored:
                     // it never moves the selection and never re-renders.
                 }
-                return MenuOptions[Num];
+                return CurrentOptions[Num];
             }
             finally
             {
@@ -222,7 +326,7 @@ namespace OpenGate.Menu
                 {
                     Console.WriteLine();
                 }
-                else if ((IsRequestEntry || IsStopEntry || SeverityChanged) & Flag)
+                else if ((IsRequestEntry || IsStopEntry || SeverityChanged) && Flag)
                 {
                     Console.WriteLine();
                 }
@@ -272,29 +376,70 @@ namespace OpenGate.Menu
                 bool Flag = I == SelectedIndex;
                 string Value = Flag ? ">" : " ";
                 string Value2 = $"{Value} [{Option.OptionKey}]: {Option.OptionLabel}";
-                if (Flag)
-                {
-                    ConsoleColor ForegroundColor = Console.ForegroundColor;
-                    Console.ForegroundColor = ConsoleColor.DarkYellow;
-                    Console.WriteLine(Value2);
-                    Console.ForegroundColor = ForegroundColor;
-                }
-                else
-                {
-                    Console.WriteLine(Value2);
-                }
-                if (Painter.SafeWindowHeight() >= 24 && IsGroupSeparator(MenuOptions.Count, Option.OptionKey))
+                ConsoleColor BaseColor = Flag ? ConsoleColor.DarkYellow : Console.ForegroundColor;
+                WriteOptionText(Value2, BaseColor);
+                Console.WriteLine();
+                bool IsBeforeBack =
+                    I + 1 < MenuOptions.Count
+                    && string.Equals(
+                        MenuOptions[I + 1].OptionLabel,
+                        "Back",
+                        StringComparison.Ordinal
+                    );
+                if (
+                    IsBeforeBack
+                    || (Painter.SafeWindowHeight() >= 30 && IsGroupSeparator(MenuOptions.Count, Option))
+                )
                 {
                     Console.WriteLine();
                 }
             }
         }
 
-        private static bool IsGroupSeparator(int MenuCount, string OptionKey)
+        private static void WriteOptionText(string Text, ConsoleColor BaseColor)
         {
-            // Main menu: blank after Disconnect Server and after Disconnect Tunnel,
-            // keeping each Start/Disconnect pair together.
-            return MenuCount == 5 && (OptionKey == "2" || OptionKey == "4");
+            int OnIndex = Text.IndexOf("[ON]", StringComparison.Ordinal);
+            int OffIndex = Text.IndexOf("[OFF]", StringComparison.Ordinal);
+            int TokenIndex = -1;
+            bool IsOn = false;
+            if (OnIndex >= 0 && (OffIndex < 0 || OnIndex < OffIndex))
+            {
+                TokenIndex = OnIndex;
+                IsOn = true;
+            }
+            else if (OffIndex >= 0)
+            {
+                TokenIndex = OffIndex;
+            }
+            if (TokenIndex < 0)
+            {
+                Console.ForegroundColor = BaseColor;
+                Console.Write(Text);
+                Console.ResetColor();
+                return;
+            }
+            string Token = IsOn ? "[ON]" : "[OFF]";
+            int Row = Console.CursorTop;
+            Console.ForegroundColor = BaseColor;
+            Console.Write(Text + " ");
+            Console.ResetColor();
+            Painter.ApplyAttributes(Row, TokenIndex, 1, ConsoleColor.White);
+            Painter.ApplyAttributes(
+                Row,
+                TokenIndex + 1,
+                Token.Length - 2,
+                IsOn ? ConsoleColor.Green : ConsoleColor.Red
+            );
+            Painter.ApplyAttributes(Row, TokenIndex + Token.Length - 1, 1, ConsoleColor.White);
+        }
+
+        private static bool IsGroupSeparator(int MenuCount, Option Option)
+        {
+            // Main menu: blanks after Disconnect Server, Disconnect Tunnel, and
+            // Configure Tools, keeping each group together and separated.
+            // Permissions tools menu: blank after the tool list, before navigation.
+            return (MenuCount == 7 && (Option.OptionKey == "2" || Option.OptionKey == "4" || Option.OptionKey == "6"))
+                || Option.OptionLabel == "Read-File";
         }
 
         private static void WriteFooter(Status ServerStatus, Status TunnelStatus)

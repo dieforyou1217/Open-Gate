@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
@@ -13,14 +14,78 @@ namespace OpenGate.Tools.ReadFile
 {
     internal static class Processor
     {
+        // Anti-crash ceilings only: far above any realistic file, they exist
+        // so a single read can never exhaust memory or hang the server.
+        // Caller-facing maximums were removed; the configured defaults in
+        // LimitSettings still paginate typical calls.
+        private const int AbsoluteMaxLineCount = 1_000_000;
+
+        private const int AbsoluteMaxByteCount = 8_388_608;
+
+        private const long AbsoluteMaxScanBytes = 536_870_912L;
+
+        private const int AbsoluteMaxOutputCharacters = 8_000_000;
+
+        private const int AbsoluteMaxMatches = 100_000;
+
+        private const int AbsoluteMaxContextLines = 1000;
+
         internal static Result Execute(Request Request, ServerSettings Settings)
         {
-            LimitSettings Limits = NormalizeLimits(Settings.Limits);
+            LimitSettings Limits = ValidateLimits(Settings.Limits);
+            ReadFilePermissionSettings Permissions =
+                Settings.ReadFile
+                ?? throw new InvalidOperationException("Local configuration is invalid.");
             string Mode = NormalizeValue(Request.Mode, "Text");
             ValidateMode(Mode);
             ValidateCommonRequest(Request, Limits, Mode);
-            string Text2 = PathGuard.ResolveAndValidatePath(Request.Path);
-            using FileStream StreamObject = PathGuard.OpenReadStream(Text2);
+            if (Mode == "Text" && !Permissions.AllowTextMode)
+            {
+                throw new InvalidOperationException("Text mode is disabled by local permissions.");
+            }
+            if (Mode == "Lines" && !Permissions.AllowLinesMode)
+            {
+                throw new InvalidOperationException("Lines mode is disabled by local permissions.");
+            }
+            if (Mode == "Tail" && !Permissions.AllowTailMode)
+            {
+                throw new InvalidOperationException("Tail mode is disabled by local permissions.");
+            }
+            if (Mode == "Search" && !Permissions.AllowSearch)
+            {
+                throw new InvalidOperationException("Search is disabled by local permissions.");
+            }
+            if (
+                Mode == "Search"
+                && NormalizeValue(Request.SearchMode, "Literal") == "Regex"
+                && !Permissions.AllowRegex
+            )
+            {
+                throw new InvalidOperationException("Regex search is disabled by local permissions.");
+            }
+            if (Mode == "Bytes" && !Permissions.AllowByteReads)
+            {
+                throw new InvalidOperationException("Byte reads are disabled by local permissions.");
+            }
+            if (Mode == "Metadata" && !Permissions.AllowMetadata)
+            {
+                throw new InvalidOperationException("Metadata reads are disabled by local permissions.");
+            }
+            if (Request.IncludeSHA256 && !Permissions.AllowSHA256)
+            {
+                throw new InvalidOperationException("SHA-256 hashing is disabled by local permissions.");
+            }
+            string Text2 = PathGuard.ResolveAndValidatePath(
+                Request.Path,
+                Permissions.FollowLinks,
+                Permissions.AllowNetworkPaths,
+                Permissions.AllowHiddenOrSystemFiles
+            );
+            if (Permissions.BlockSensitiveFiles)
+            {
+                PolicyGuard.EnsureFileAllowed(Text2);
+            }
+            using FileStream StreamObject = PathGuard.OpenReadStream(Text2, Permissions.FollowLinks);
             FileInfo FileInfo = new(Text2);
             Result Result = Mode switch
             {
@@ -60,7 +125,7 @@ namespace OpenGate.Tools.ReadFile
                 ),
                 _ => Text(Request, Limits, Text2, StreamObject, FileInfo),
             };
-            if (Request.IncludeMetadata)
+            if (Request.IncludeMetadata && Permissions.AllowMetadata)
             {
                 Result.CreatedUTC = FileInfo.CreationTimeUtc.ToString(
                     "O",
@@ -78,6 +143,12 @@ namespace OpenGate.Tools.ReadFile
             }
             if (Request.IncludeSHA256)
             {
+                if (FileInfo.Length > AbsoluteMaxScanBytes)
+                {
+                    throw new InvalidOperationException(
+                        $"SHA-256 hashing requires reading the entire file, which exceeds the maximum scan size of {AbsoluteMaxScanBytes} bytes."
+                    );
+                }
                 Result.SHA256 = ComputeSHA256(StreamObject);
             }
             ApplyOutputLimit(Result, Request, Limits);
@@ -86,14 +157,14 @@ namespace OpenGate.Tools.ReadFile
 
         internal static CallToolResult CreateSuccessResult(Result Result)
         {
-            string Json = JsonSerializer.Serialize(Result, CreateJsonOptions());
+            string JSON = JsonSerializer.Serialize(Result, CreateJSONOptions());
             CallToolResult CallToolResult = new();
             List<ContentBlock> List =
             [
                 new TextContentBlock { Text = Result.Content ?? string.Empty },
             ];
             CallToolResult.Content = List;
-            CallToolResult.StructuredContent = JsonDocument.Parse(Json).RootElement.Clone();
+            CallToolResult.StructuredContent = JsonDocument.Parse(JSON).RootElement.Clone();
             CallToolResult.IsError = false;
             return CallToolResult;
         }
@@ -112,9 +183,15 @@ namespace OpenGate.Tools.ReadFile
                 PathTooLongException => "The requested path is too long.",
                 DecoderFallbackException => "The file could not be decoded with the selected encoding.",
                 IOException => "The file could not be read.",
+                OperationCanceledException => "The operation was canceled.",
+                InvalidOperationException { InnerException: JsonException } =>
+                    "Local configuration is invalid.",
                 InvalidOperationException => ExceptionObject.Message,
                 ArgumentException => ExceptionObject.Message,
                 RegexMatchTimeoutException => "The search pattern took too long to evaluate.",
+                TimeoutException => "The operation timed out.",
+                NotSupportedException => "The requested path format is not supported.",
+                JsonException => "Local configuration is invalid.",
                 _ => "The file could not be read.",
             };
             return new McpException(Message);
@@ -160,10 +237,10 @@ namespace OpenGate.Tools.ReadFile
             {
                 throw new InvalidOperationException("ByteCount must be greater than 0.");
             }
-            if (Num > Limits.MaxByteCount)
+            if (Num > AbsoluteMaxByteCount)
             {
                 throw new InvalidOperationException(
-                    $"ByteCount exceeds the maximum allowed value of {Limits.MaxByteCount}."
+                    $"ByteCount must be between 1 and {AbsoluteMaxByteCount}."
                 );
             }
             if (Text is not "Hex" and not "Base64")
@@ -294,10 +371,10 @@ namespace OpenGate.Tools.ReadFile
             {
                 throw new InvalidOperationException("LineCount must be greater than 0.");
             }
-            if (Num > Limits.MaxLineCount)
+            if (Num > AbsoluteMaxLineCount)
             {
                 throw new InvalidOperationException(
-                    $"LineCount exceeds the maximum allowed value of {Limits.MaxLineCount}."
+                    $"LineCount must be between 1 and {AbsoluteMaxLineCount}."
                 );
             }
             if (!UseTail && Num2 <= 0)
@@ -310,10 +387,10 @@ namespace OpenGate.Tools.ReadFile
                     "EndLine must be greater than or equal to StartLine."
                 );
             }
-            if (Num3 <= 0 || Num3 > Limits.MaxScanBytes)
+            if (Num3 <= 0 || Num3 > AbsoluteMaxScanBytes)
             {
                 throw new InvalidOperationException(
-                    $"MaxScanBytes must be between 1 and {Limits.MaxScanBytes}."
+                    $"MaxScanBytes must be between 1 and {AbsoluteMaxScanBytes}."
                 );
             }
             if (Text is not "Plain" and not "Numbered")
@@ -332,10 +409,10 @@ namespace OpenGate.Tools.ReadFile
             bool Flag = false;
             int Num6 = 0;
             long Num7 = 0L;
-            int Num8 = UseTail ? int.MaxValue : (Request.EndLine ?? (Num2 + Num - 1));
-            if (!UseTail && Request.EndLine.HasValue && Request.EndLine.Value - Num2 + 1 > Num)
+            long Num8 = UseTail ? int.MaxValue : (Request.EndLine ?? ((long)Num2 + Num - 1));
+            if (!UseTail && Request.EndLine.HasValue && (long)Request.EndLine.Value - Num2 + 1 > Num)
             {
-                Num8 = Num2 + Num - 1;
+                Num8 = (long)Num2 + Num - 1;
             }
             using StreamReader StreamReader = new(
                 StreamObject,
@@ -474,28 +551,28 @@ namespace OpenGate.Tools.ReadFile
                 case "WholeWord":
                 case "Regex":
                     {
-                        if (Num2 <= 0 || Num2 > Limits.MaxMatches)
+                        if (Num2 <= 0 || Num2 > AbsoluteMaxMatches)
                         {
                             throw new InvalidOperationException(
-                                $"MaxMatches must be between 1 and {Limits.MaxMatches}."
+                                $"MaxMatches must be between 1 and {AbsoluteMaxMatches}."
                             );
                         }
-                        if (ContextBeforeLines < 0 || ContextBeforeLines > Limits.SearchContextMaxLines)
+                        if (ContextBeforeLines < 0 || ContextBeforeLines > AbsoluteMaxContextLines)
                         {
                             throw new InvalidOperationException(
-                                $"ContextBeforeLines must be between 0 and {Limits.SearchContextMaxLines}."
+                                $"ContextBeforeLines must be between 0 and {AbsoluteMaxContextLines}."
                             );
                         }
-                        if (ContextAfterLines < 0 || ContextAfterLines > Limits.SearchContextMaxLines)
+                        if (ContextAfterLines < 0 || ContextAfterLines > AbsoluteMaxContextLines)
                         {
                             throw new InvalidOperationException(
-                                $"ContextAfterLines must be between 0 and {Limits.SearchContextMaxLines}."
+                                $"ContextAfterLines must be between 0 and {AbsoluteMaxContextLines}."
                             );
                         }
-                        if (Num <= 0 || Num > Limits.MaxScanBytes)
+                        if (Num <= 0 || Num > AbsoluteMaxScanBytes)
                         {
                             throw new InvalidOperationException(
-                                $"MaxScanBytes must be between 1 and {Limits.MaxScanBytes}."
+                                $"MaxScanBytes must be between 1 and {AbsoluteMaxScanBytes}."
                             );
                         }
                         if (Text2 is not "Plain" and not "Numbered")
@@ -851,6 +928,8 @@ namespace OpenGate.Tools.ReadFile
                 "UTF8" => [239, 187, 191],
                 "UTF16LE" => [255, 254],
                 "UTF16BE" => [254, 255],
+                "UTF32LE" => [255, 254, 0, 0],
+                "UTF32BE" => [0, 0, 254, 255],
                 _ => [],
             };
             _ = StreamObject.Seek(0L, SeekOrigin.Begin);
@@ -906,6 +985,58 @@ namespace OpenGate.Tools.ReadFile
                     }
                 }
                 string EncodingName = GetEncodingName(TextEncoding);
+                if (EncodingName == "UTF32LE")
+                {
+                    for (int J = 0; J + 3 < I; J += 4)
+                    {
+                        uint CodeUnit = (uint)(
+                            Array[J]
+                            | (Array[J + 1] << 8)
+                            | (Array[J + 2] << 16)
+                            | (Array[J + 3] << 24)
+                        );
+                        if (CodeUnit == 10)
+                        {
+                            uint Previous =
+                                J >= 4
+                                    ? (uint)(
+                                        Array[J - 4]
+                                        | (Array[J - 3] << 8)
+                                        | (Array[J - 2] << 16)
+                                        | (Array[J - 1] << 24)
+                                    )
+                                    : 0;
+                            return Previous == 13 ? "CRLF" : "LF";
+                        }
+                    }
+                    return "LF";
+                }
+                if (EncodingName == "UTF32BE")
+                {
+                    for (int K = 0; K + 3 < I; K += 4)
+                    {
+                        uint CodeUnit = (uint)(
+                            (Array[K] << 24)
+                            | (Array[K + 1] << 16)
+                            | (Array[K + 2] << 8)
+                            | Array[K + 3]
+                        );
+                        if (CodeUnit == 10)
+                        {
+                            uint Previous =
+                                K >= 4
+                                    ? (uint)(
+                                        (Array[K - 4] << 24)
+                                        | (Array[K - 3] << 16)
+                                        | (Array[K - 2] << 8)
+                                        | Array[K - 1]
+                                    )
+                                    : 0;
+                            return Previous == 13 ? "CRLF" : "LF";
+                        }
+                    }
+                    return "LF";
+                }
                 if (EncodingName == "UTF16LE")
                 {
                     for (int J = 0; J + 1 < I; J += 2)
@@ -996,13 +1127,13 @@ namespace OpenGate.Tools.ReadFile
 
             bool Flag = NormalizeValue(Request.Encoding, "Auto") switch
             {
-                "Auto" or "UTF8" or "UTF16LE" or "UTF16BE" or "ASCII" => true,
+                "Auto" or "UTF8" or "UTF16LE" or "UTF16BE" or "UTF32LE" or "UTF32BE" or "ASCII" => true,
                 _ => false,
             };
             if (!Flag)
             {
                 throw new InvalidOperationException(
-                    "Encoding must be one of: Auto, UTF8, UTF16LE, UTF16BE, ASCII."
+                    "Encoding must be one of: Auto, UTF8, UTF16LE, UTF16BE, UTF32LE, UTF32BE, ASCII."
                 );
             }
             string Text = NormalizeValue(Request.DecodingErrors, "Replace");
@@ -1010,17 +1141,42 @@ namespace OpenGate.Tools.ReadFile
             {
                 throw new InvalidOperationException("DecodingErrors must be one of: Strict, Replace.");
             }
+            string SearchModeValue = NormalizeValue(Request.SearchMode, "Literal");
+            if (SearchModeValue is not ("Literal" or "WholeWord" or "Regex"))
+            {
+                throw new InvalidOperationException(
+                    "SearchMode must be one of: Literal, WholeWord, Regex."
+                );
+            }
+            if (
+                Request.ContextBeforeLines < 0
+                || Request.ContextBeforeLines > AbsoluteMaxContextLines
+            )
+            {
+                throw new InvalidOperationException(
+                    $"ContextBeforeLines must be between 0 and {AbsoluteMaxContextLines}."
+                );
+            }
+            if (
+                Request.ContextAfterLines < 0
+                || Request.ContextAfterLines > AbsoluteMaxContextLines
+            )
+            {
+                throw new InvalidOperationException(
+                    $"ContextAfterLines must be between 0 and {AbsoluteMaxContextLines}."
+                );
+            }
             ValidateNewlineMode(NormalizeValue(Request.NewlineMode, "Preserve"));
             if (
                 Request.MaxOutputCharacters.HasValue
                 && (
                     Request.MaxOutputCharacters.Value <= 0
-                    || Request.MaxOutputCharacters.Value > Limits.MaxOutputCharacters
+                    || Request.MaxOutputCharacters.Value > AbsoluteMaxOutputCharacters
                 )
             )
             {
                 throw new InvalidOperationException(
-                    $"MaxOutputCharacters must be between 1 and {Limits.MaxOutputCharacters}."
+                    $"MaxOutputCharacters must be between 1 and {AbsoluteMaxOutputCharacters}."
                 );
             }
             if (Mode == "Bytes")
@@ -1072,6 +1228,16 @@ namespace OpenGate.Tools.ReadFile
                     "Read-range and search arguments are not valid in Metadata mode."
                 );
             }
+            if (
+                Mode == "Metadata"
+                && !string.IsNullOrWhiteSpace(Request.ContentFormat)
+                && NormalizeValue(Request.ContentFormat, "Plain") != "Plain"
+            )
+            {
+                throw new InvalidOperationException(
+                    "ContentFormat is not valid in Metadata mode."
+                );
+            }
             if (Mode == "Tail" && (Request.StartLine.HasValue || Request.EndLine.HasValue))
             {
                 throw new InvalidOperationException("Line range arguments are not valid in Tail mode.");
@@ -1111,7 +1277,11 @@ namespace OpenGate.Tools.ReadFile
             byte[] Array = new byte[4];
             int Num = StreamObject.Read(Array, 0, Array.Length);
             _ = StreamObject.Seek(Position, SeekOrigin.Begin);
-            return Num >= 3 && Array[0] == 239 && Array[1] == 187 && Array[2] == 191
+            return Num >= 4 && Array[0] == byte.MaxValue && Array[1] == 254 && Array[2] == 0 && Array[3] == 0
+                ? "UTF32LE"
+                : Num >= 4 && Array[0] == 0 && Array[1] == 0 && Array[2] == 254 && Array[3] == byte.MaxValue
+                ? "UTF32BE"
+                : Num >= 3 && Array[0] == 239 && Array[1] == 187 && Array[2] == 191
                 ? "UTF8"
                 : Num >= 2 && Array[0] == byte.MaxValue && Array[1] == 254
                 ? "UTF16LE"
@@ -1131,9 +1301,11 @@ namespace OpenGate.Tools.ReadFile
                 "UTF8" => NewUTF8Encoding(Flag),
                 "UTF16LE" => new UnicodeEncoding(bigEndian: false, byteOrderMark: true, Flag),
                 "UTF16BE" => new UnicodeEncoding(bigEndian: true, byteOrderMark: true, Flag),
+                "UTF32LE" => new UTF32Encoding(bigEndian: false, byteOrderMark: true, Flag),
+                "UTF32BE" => new UTF32Encoding(bigEndian: true, byteOrderMark: true, Flag),
                 "ASCII" => NewASCIIEncoding(Flag),
                 _ => throw new InvalidOperationException(
-                    "Encoding must be one of: Auto, UTF8, UTF16LE, UTF16BE, ASCII."
+                    "Encoding must be one of: Auto, UTF8, UTF16LE, UTF16BE, UTF32LE, UTF32BE, ASCII."
                 ),
             };
         }
@@ -1160,6 +1332,11 @@ namespace OpenGate.Tools.ReadFile
             return EncodingObject switch
             {
                 UTF8Encoding => "UTF8",
+                _ when EncodingObject is UTF32Encoding Utf32Encoding
+                    && Utf32Encoding.GetPreamble() is { Length: >= 4 } Utf32Preamble
+                    && Utf32Preamble[0] == 0
+                    && Utf32Preamble[1] == 0 => "UTF32BE",
+                UTF32Encoding => "UTF32LE",
                 _ when EncodingObject.CodePage == 1201 => "UTF16BE",
                 UnicodeEncoding => "UTF16LE",
                 _ when EncodingObject.CodePage == Encoding.ASCII.CodePage => "ASCII",
@@ -1170,10 +1347,10 @@ namespace OpenGate.Tools.ReadFile
         private static void ApplyOutputLimit(Result Result, Request Request, LimitSettings Limits)
         {
             int Num = Request.MaxOutputCharacters ?? Limits.DefaultMaxOutputCharacters;
-            if (Num <= 0 || Num > Limits.MaxOutputCharacters)
+            if (Num <= 0 || Num > AbsoluteMaxOutputCharacters)
             {
                 throw new InvalidOperationException(
-                    $"MaxOutputCharacters must be between 1 and {Limits.MaxOutputCharacters}."
+                    $"MaxOutputCharacters must be between 1 and {AbsoluteMaxOutputCharacters}."
                 );
             }
             if (Result.Content.Length > Num)
@@ -1255,6 +1432,23 @@ namespace OpenGate.Tools.ReadFile
                         Result.EndLine = LastReturnedLine;
                     }
                 }
+                else if (
+                    Result.Mode == "Search"
+                    && Result.ContentFormat == "Numbered"
+                    && Result.MatchCount.HasValue
+                )
+                {
+                    string Candidate = Result.Content[..Num2];
+                    int CountedMatches = 0;
+                    foreach (string Line in Candidate.Split('\n'))
+                    {
+                        if (Line.StartsWith('>'))
+                        {
+                            CountedMatches++;
+                        }
+                    }
+                    Result.MatchCount = CountedMatches;
+                }
                 Result.Content = Result.Content[..Num2];
                 Result.Truncated = true;
             }
@@ -1291,6 +1485,10 @@ namespace OpenGate.Tools.ReadFile
                 "UTF-16LE" => "UTF16LE",
                 "UTF16BE" => "UTF16BE",
                 "UTF-16BE" => "UTF16BE",
+                "UTF32LE" => "UTF32LE",
+                "UTF-32LE" => "UTF32LE",
+                "UTF32BE" => "UTF32BE",
+                "UTF-32BE" => "UTF32BE",
                 "ASCII" => "ASCII",
                 "STRICT" => "Strict",
                 "REPLACE" => "Replace",
@@ -1333,79 +1531,30 @@ namespace OpenGate.Tools.ReadFile
             };
         }
 
-        private static LimitSettings NormalizeLimits(LimitSettings? Limits)
+        private static LimitSettings ValidateLimits(LimitSettings? Limits)
         {
-            LimitSettings LimitSettings = Limits ?? new LimitSettings();
-            if (LimitSettings.DefaultLineCount <= 0)
+            if (
+                Limits == null
+                || Limits.DefaultLineCount < 1
+                || Limits.DefaultByteCount < 1
+                || Limits.DefaultMaxScanBytes < 1
+                || Limits.DefaultMaxOutputCharacters < 1
+                || Limits.DefaultMaxMatches < 1
+            )
             {
-                LimitSettings.DefaultLineCount = 400;
+                throw new InvalidOperationException("Local configuration is invalid.");
             }
-            if (LimitSettings.MaxLineCount <= 0)
-            {
-                LimitSettings.MaxLineCount = 400;
-            }
-            if (LimitSettings.DefaultByteCount <= 0)
-            {
-                LimitSettings.DefaultByteCount = 8192;
-            }
-            if (LimitSettings.MaxByteCount <= 0)
-            {
-                LimitSettings.MaxByteCount = 65536;
-            }
-            if (LimitSettings.DefaultMaxScanBytes <= 0)
-            {
-                LimitSettings.DefaultMaxScanBytes = 16777216;
-            }
-            if (LimitSettings.MaxScanBytes <= 0)
-            {
-                LimitSettings.MaxScanBytes = 134217728;
-            }
-            if (LimitSettings.DefaultMaxOutputCharacters <= 0)
-            {
-                LimitSettings.DefaultMaxOutputCharacters = 50000;
-            }
-            if (LimitSettings.MaxOutputCharacters <= 0)
-            {
-                LimitSettings.MaxOutputCharacters = 200000;
-            }
-            if (LimitSettings.DefaultMaxMatches <= 0)
-            {
-                LimitSettings.DefaultMaxMatches = 200;
-            }
-            if (LimitSettings.MaxMatches <= 0)
-            {
-                LimitSettings.MaxMatches = 1000;
-            }
-            if (LimitSettings.SearchContextMaxLines < 0)
-            {
-                LimitSettings.SearchContextMaxLines = 20;
-            }
-            if (LimitSettings.DefaultLineCount > LimitSettings.MaxLineCount)
-            {
-                LimitSettings.DefaultLineCount = LimitSettings.MaxLineCount;
-            }
-            if (LimitSettings.DefaultByteCount > LimitSettings.MaxByteCount)
-            {
-                LimitSettings.DefaultByteCount = LimitSettings.MaxByteCount;
-            }
-            if (LimitSettings.DefaultMaxScanBytes > LimitSettings.MaxScanBytes)
-            {
-                LimitSettings.DefaultMaxScanBytes = LimitSettings.MaxScanBytes;
-            }
-            if (LimitSettings.DefaultMaxOutputCharacters > LimitSettings.MaxOutputCharacters)
-            {
-                LimitSettings.DefaultMaxOutputCharacters = LimitSettings.MaxOutputCharacters;
-            }
-            if (LimitSettings.DefaultMaxMatches > LimitSettings.MaxMatches)
-            {
-                LimitSettings.DefaultMaxMatches = LimitSettings.MaxMatches;
-            }
-            return LimitSettings;
+            return Limits;
         }
 
-        private static JsonSerializerOptions CreateJsonOptions()
+        private static JsonSerializerOptions CreateJSONOptions()
         {
-            return new JsonSerializerOptions { PropertyNamingPolicy = null, WriteIndented = false };
+            return new JsonSerializerOptions
+            {
+                PropertyNamingPolicy = null,
+                WriteIndented = false,
+                DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+            };
         }
     }
 }
