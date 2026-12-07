@@ -19,27 +19,20 @@ namespace OpenGate.Tools.ReadFile
             string Mode = NormalizeValue(Request.Mode, "Text");
             ValidateMode(Mode);
             ValidateCommonRequest(Request, Limits, Mode);
-            WorkspaceEntry Workspace = ResolveWorkspaceOrThrow(Settings, Request.WorkspaceID);
-            string WorkspaceRootPath = GetWorkspaceRootPath(Workspace);
-            string Text2 = PathGuard.ResolveAndValidatePath(Request.Path, WorkspaceRootPath);
-            PolicyGuard.EnsureFileAllowed(Text2, Settings.SensitivePolicy.BlockedPatterns);
-            using FileStream StreamObject = PathGuard.OpenVerifiedReadStream(Text2, WorkspaceRootPath);
+            string Text2 = PathGuard.ResolveAndValidatePath(Request.Path);
+            using FileStream StreamObject = PathGuard.OpenReadStream(Text2);
             FileInfo FileInfo = new(Text2);
             Result Result = Mode switch
             {
                 "Bytes" => Bytes(
                     Request,
                     Limits,
-                    Workspace,
-                    WorkspaceRootPath,
                     Text2,
                     StreamObject,
                     FileInfo
                 ),
                 "Metadata" => Metadata(
                     Request,
-                    Workspace,
-                    WorkspaceRootPath,
                     Text2,
                     StreamObject,
                     FileInfo
@@ -47,8 +40,6 @@ namespace OpenGate.Tools.ReadFile
                 "Search" => Search(
                     Request,
                     Limits,
-                    Workspace,
-                    WorkspaceRootPath,
                     Text2,
                     StreamObject,
                     FileInfo
@@ -56,8 +47,6 @@ namespace OpenGate.Tools.ReadFile
                 "Tail" => Tail(
                     Request,
                     Limits,
-                    Workspace,
-                    WorkspaceRootPath,
                     Text2,
                     StreamObject,
                     FileInfo
@@ -65,13 +54,11 @@ namespace OpenGate.Tools.ReadFile
                 "Lines" => Lines(
                     Request,
                     Limits,
-                    Workspace,
-                    WorkspaceRootPath,
                     Text2,
                     StreamObject,
                     FileInfo
                 ),
-                _ => Text(Request, Limits, Workspace, WorkspaceRootPath, Text2, StreamObject, FileInfo),
+                _ => Text(Request, Limits, Text2, StreamObject, FileInfo),
             };
             if (Request.IncludeMetadata)
             {
@@ -135,8 +122,6 @@ namespace OpenGate.Tools.ReadFile
 
         private static Result Metadata(
             Request Request,
-            WorkspaceEntry Workspace,
-            string WorkspaceRootPath,
             string FullPath,
             FileStream StreamObject,
             FileInfo FileInfoObject
@@ -145,9 +130,7 @@ namespace OpenGate.Tools.ReadFile
             string Encoding = DetectEncodingName(StreamObject, Request.Encoding);
             return new Result
             {
-                WorkspaceID = Workspace.WorkspaceID,
-                DisplayName = Workspace.DisplayName,
-                RelativePath = GetRelativePath(WorkspaceRootPath, FullPath),
+                Path = FullPath,
                 Mode = "Metadata",
                 FileSizeBytes = FileInfoObject.Length,
                 Encoding = Encoding,
@@ -161,8 +144,6 @@ namespace OpenGate.Tools.ReadFile
         private static Result Bytes(
             Request Request,
             LimitSettings Limits,
-            WorkspaceEntry Workspace,
-            string WorkspaceRootPath,
             string FullPath,
             FileStream StreamObject,
             FileInfo FileInfoObject
@@ -214,9 +195,7 @@ namespace OpenGate.Tools.ReadFile
             bool Flag = ValueOrDefault + I < FileInfoObject.Length;
             return new Result
             {
-                WorkspaceID = Workspace.WorkspaceID,
-                DisplayName = Workspace.DisplayName,
-                RelativePath = GetRelativePath(WorkspaceRootPath, FullPath),
+                Path = FullPath,
                 Mode = "Bytes",
                 FileSizeBytes = FileInfoObject.Length,
                 Encoding = "Binary",
@@ -233,8 +212,6 @@ namespace OpenGate.Tools.ReadFile
         private static Result Text(
             Request Request,
             LimitSettings Limits,
-            WorkspaceEntry Workspace,
-            string WorkspaceRootPath,
             string FullPath,
             FileStream StreamObject,
             FileInfo FileInfoObject
@@ -247,8 +224,6 @@ namespace OpenGate.Tools.ReadFile
             return LineWindow(
                 ClonedRequest,
                 Limits,
-                Workspace,
-                WorkspaceRootPath,
                 FullPath,
                 StreamObject,
                 FileInfoObject,
@@ -260,8 +235,6 @@ namespace OpenGate.Tools.ReadFile
         private static Result Lines(
             Request Request,
             LimitSettings Limits,
-            WorkspaceEntry Workspace,
-            string WorkspaceRootPath,
             string FullPath,
             FileStream StreamObject,
             FileInfo FileInfoObject
@@ -273,8 +246,6 @@ namespace OpenGate.Tools.ReadFile
             return LineWindow(
                 ClonedRequest,
                 Limits,
-                Workspace,
-                WorkspaceRootPath,
                 FullPath,
                 StreamObject,
                 FileInfoObject,
@@ -286,8 +257,6 @@ namespace OpenGate.Tools.ReadFile
         private static Result Tail(
             Request Request,
             LimitSettings Limits,
-            WorkspaceEntry Workspace,
-            string WorkspaceRootPath,
             string FullPath,
             FileStream StreamObject,
             FileInfo FileInfoObject
@@ -298,8 +267,6 @@ namespace OpenGate.Tools.ReadFile
             return LineWindow(
                 ClonedRequest,
                 Limits,
-                Workspace,
-                WorkspaceRootPath,
                 FullPath,
                 StreamObject,
                 FileInfoObject,
@@ -311,8 +278,6 @@ namespace OpenGate.Tools.ReadFile
         private static Result LineWindow(
             Request Request,
             LimitSettings Limits,
-            WorkspaceEntry Workspace,
-            string WorkspaceRootPath,
             string FullPath,
             FileStream StreamObject,
             FileInfo FileInfoObject,
@@ -457,9 +422,7 @@ namespace OpenGate.Tools.ReadFile
             string Content = FormatLines(List, Num4, Text, NewlineMode2);
             return new Result
             {
-                WorkspaceID = Workspace.WorkspaceID,
-                DisplayName = Workspace.DisplayName,
-                RelativePath = GetRelativePath(WorkspaceRootPath, FullPath),
+                Path = FullPath,
                 Mode = ModeName,
                 FileSizeBytes = FileInfoObject.Length,
                 Encoding = GetEncodingName(Encoding),
@@ -479,8 +442,6 @@ namespace OpenGate.Tools.ReadFile
         private static Result Search(
             Request Request,
             LimitSettings Limits,
-            WorkspaceEntry Workspace,
-            string WorkspaceRootPath,
             string FullPath,
             FileStream StreamObject,
             FileInfo FileInfoObject
@@ -687,9 +648,7 @@ namespace OpenGate.Tools.ReadFile
                         ;
                         return new Result
                         {
-                            WorkspaceID = Workspace.WorkspaceID,
-                            DisplayName = Workspace.DisplayName,
-                            RelativePath = GetRelativePath(WorkspaceRootPath, FullPath),
+                            Path = FullPath,
                             Mode = "Search",
                             FileSizeBytes = FileInfoObject.Length,
                             Encoding = GetEncodingName(Encoding),
@@ -1140,52 +1099,6 @@ namespace OpenGate.Tools.ReadFile
             }
         }
 
-        private static WorkspaceEntry ResolveWorkspaceOrThrow(
-            ServerSettings Settings,
-            string? WorkspaceID
-        )
-        {
-            List<WorkspaceEntry> EnabledWorkspaces = SettingsLoader.GetEnabledWorkspaces(Settings);
-            if (EnabledWorkspaces.Count == 0)
-            {
-                throw new InvalidOperationException(
-                    "No approved workspace is configured. Add an enabled workspace in the Open-Gate Workspace.json config file in your Documents/Open-Gate folder."
-                );
-            }
-            if (!string.IsNullOrWhiteSpace(WorkspaceID))
-            {
-                return SettingsLoader.ResolveWorkspace(Settings, WorkspaceID)
-                    ?? throw new InvalidOperationException(
-                        "The requested WorkspaceID was not found or is not enabled."
-                    );
-            }
-            if (EnabledWorkspaces.Count == 1)
-            {
-                return EnabledWorkspaces[0];
-            }
-            string Text = string.Join(
-                ", ",
-                EnabledWorkspaces.Select(
-                    Workspace => Workspace.WorkspaceID + " (" + Workspace.DisplayName + ")"
-                )
-            );
-            throw new InvalidOperationException(
-                "Multiple workspaces are configured. Specify WorkspaceID. Available workspaces: " + Text
-            );
-        }
-
-        private static string GetWorkspaceRootPath(WorkspaceEntry Workspace)
-        {
-            if (string.IsNullOrWhiteSpace(Workspace.RootPath))
-            {
-                throw new InvalidOperationException(
-                    "The selected workspace does not have a valid RootPath."
-                );
-            }
-            string FullPath = Path.GetFullPath(Workspace.RootPath);
-            return !Directory.Exists(FullPath) ? throw new InvalidOperationException("The selected workspace root does not exist.") : FullPath;
-        }
-
         private static string DetectEncodingName(FileStream StreamObject, string RequestedEncoding)
         {
             string Text = NormalizeValue(RequestedEncoding, "Auto");
@@ -1353,11 +1266,6 @@ namespace OpenGate.Tools.ReadFile
             return Convert.ToHexString(SHA256.HashData(StreamObject)).ToLowerInvariant();
         }
 
-        private static string GetRelativePath(string WorkspaceRootPath, string FullPath)
-        {
-            return Path.GetRelativePath(WorkspaceRootPath, FullPath).Replace('\\', '/');
-        }
-
         private static string NormalizeValue(string? Value, string DefaultValue)
         {
             if (string.IsNullOrWhiteSpace(Value))
@@ -1402,7 +1310,6 @@ namespace OpenGate.Tools.ReadFile
             return new Request
             {
                 Path = Request.Path,
-                WorkspaceID = Request.WorkspaceID,
                 Mode = Request.Mode,
                 StartLine = Request.StartLine,
                 EndLine = Request.EndLine,

@@ -4,14 +4,8 @@ namespace OpenGate.Tools.ReadFile
 {
     internal sealed class Result
     {
-        [Description("Identifier of the workspace the file was read from.")]
-        public string WorkspaceID { get; set; } = string.Empty;
-
-        [Description("Configured display name of that workspace.")]
-        public string DisplayName { get; set; } = string.Empty;
-
-        [Description("File path relative to the workspace root.")]
-        public string RelativePath { get; set; } = string.Empty;
+        [Description("Full path of the file read.")]
+        public string Path { get; set; } = string.Empty;
 
         [Description("Mode that produced this result.")]
         public string Mode { get; set; } = string.Empty;

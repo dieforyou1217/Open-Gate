@@ -49,54 +49,15 @@ namespace OpenGate.Server.Configuration
             }
         }
 
-        internal static WorkspaceEntry? ResolveWorkspace(ServerSettings Settings, string? WorkspaceID)
-        {
-            List<WorkspaceEntry> EnabledWorkspaces = GetEnabledWorkspaces(Settings);
-            return !string.IsNullOrWhiteSpace(WorkspaceID)
-                ? EnabledWorkspaces.FirstOrDefault(
-                    Workspace => string.Equals(
-                            Workspace.WorkspaceID,
-                            WorkspaceID,
-                            StringComparison.OrdinalIgnoreCase
-                        )
-                )
-                : EnabledWorkspaces.Count == 1 ? EnabledWorkspaces[0] : null;
-        }
-
-        internal static List<WorkspaceEntry> GetEnabledWorkspaces(ServerSettings Settings)
-        {
-            return [.. (Settings.Workspaces ?? []).Where(Workspace => Workspace?.Enabled ?? false)];
-        }
-
         private static ServerSettings NormalizeSettings(ServerSettings Settings)
         {
-            Settings.Workspaces = Settings
-                .Workspaces?.Where(Workspace => Workspace != null)
-                .ToList()
-                ?? [];
-            Settings.SensitivePolicy ??= new PolicySettings();
-            Settings.SensitivePolicy.BlockedPatterns ??= new PolicySettings().BlockedPatterns;
             Settings.Limits ??= new LimitSettings();
             return Settings;
         }
 
         private static ServerSettings CreateDefaultSettings()
         {
-            return new ServerSettings
-            {
-                Workspaces =
-                [
-                    new WorkspaceEntry
-                    {
-                        WorkspaceID = "MainWorkspace",
-                        DisplayName = "Main Workspace",
-                        RootPath = "C:\\Path\\To\\Your\\Workspace",
-                        Enabled = false,
-                    },
-                ],
-                SensitivePolicy = new PolicySettings(),
-                Limits = new LimitSettings(),
-            };
+            return new ServerSettings { Limits = new LimitSettings() };
         }
 
         private static JsonSerializerOptions CreateJsonOptions()

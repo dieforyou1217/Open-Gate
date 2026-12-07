@@ -3,7 +3,6 @@ namespace OpenGate.Tools.ReadFile
     internal sealed class Request
     {
         public string Path { get; set; } = string.Empty;
-        public string? WorkspaceID { get; set; }
         public string Mode { get; set; } = "Text";
         public int? StartLine { get; set; }
         public int? EndLine { get; set; }
