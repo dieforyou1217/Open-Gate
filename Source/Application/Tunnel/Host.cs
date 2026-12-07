@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 using OpenGate.Activity;
 
@@ -25,6 +26,16 @@ namespace OpenGate.Tunnel
 
         [GeneratedRegex(@"https://[a-z0-9-]+\.trycloudflare\.com", RegexOptions.IgnoreCase)]
         private static partial Regex TunnelURLPattern();
+
+        private const string CloudflaredVersion = "2026.12.0";
+
+        private const string CloudflaredSHA256 =
+            "d0e5ea55d46d0d28e5b55029f5a960b08751594634eb75e43652aeeb0082bcba";
+
+        private const string CloudflaredDownloadURL =
+            "https://github.com/cloudflare/cloudflared/releases/download/"
+            + CloudflaredVersion
+            + "/cloudflared-windows-amd64.exe";
 
         internal static async Task<Host> StartAsync(
             string LocalURL,
@@ -260,25 +271,39 @@ namespace OpenGate.Tunnel
 
         private static async Task<string> EnsureCloudflaredAsync(CancellationToken CancellationToken)
         {
-            string? Text = LocateCloudflared();
-            if (Text != null)
-            {
-                return Text;
-            }
             string Text2 = Path.Combine(Path.GetTempPath(), "Open-Gate");
             _ = Directory.CreateDirectory(Text2);
             string TargetPath = Path.Combine(Text2, "cloudflared.exe");
+            string? Text = LocateCloudflared();
+            if (
+                Text != null
+                && !string.Equals(Text, TargetPath, StringComparison.OrdinalIgnoreCase)
+            )
+            {
+                return Text;
+            }
             if (File.Exists(TargetPath))
             {
-                return TargetPath;
+                if (MatchesPinnedCloudflaredHash(TargetPath))
+                {
+                    return TargetPath;
+                }
+                App.Warning(
+                    "Cached cloudflared failed SHA-256 verification. Downloading the pinned version."
+                );
+                try
+                {
+                    File.Delete(TargetPath);
+                }
+                catch (Exception) { }
             }
-            App.Info("cloudflared not found. Downloading it once.");
+            App.Info("cloudflared not found. Downloading pinned version " + CloudflaredVersion + ".");
             string TemporaryPath = TargetPath + ".download";
             using (HttpClient Client = new()
             { Timeout = TimeSpan.FromSeconds(120L) })
             {
                 using HttpResponseMessage Response = await Client.GetAsync(
-                    "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe",
+                    CloudflaredDownloadURL,
                     HttpCompletionOption.ResponseHeadersRead,
                     CancellationToken
                 );
@@ -287,8 +312,28 @@ namespace OpenGate.Tunnel
                 await using FileStream Target = File.Create(TemporaryPath);
                 await Source.CopyToAsync(Target, CancellationToken);
             }
+            if (!MatchesPinnedCloudflaredHash(TemporaryPath))
+            {
+                try
+                {
+                    File.Delete(TemporaryPath);
+                }
+                catch (Exception) { }
+                throw new InvalidDataException(
+                    "Downloaded cloudflared failed SHA-256 verification for pinned version "
+                        + CloudflaredVersion
+                        + "."
+                );
+            }
             File.Move(TemporaryPath, TargetPath, overwrite: true);
             return TargetPath;
+        }
+
+        private static bool MatchesPinnedCloudflaredHash(string FilePath)
+        {
+            using FileStream Stream = File.OpenRead(FilePath);
+            string Hash = Convert.ToHexString(SHA256.HashData(Stream)).ToLowerInvariant();
+            return string.Equals(Hash, CloudflaredSHA256, StringComparison.OrdinalIgnoreCase);
         }
 
         private static string? LocateCloudflared()
