@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -180,6 +181,57 @@ namespace OpenGate
                     DictionaryKeyPolicy = null,
                     PropertyNameCaseInsensitive = true,
                 };
+            }
+            static bool IsAllowedMCPRequest(HttpContext Context)
+            {
+                string RequestHost = Context.Request.Host.Host.Trim('[', ']');
+                string Origin = Context.Request.Headers.Origin.ToString();
+                if (RequestHost.Length == 0)
+                {
+                    return Origin.Length == 0;
+                }
+
+                bool IsLoopbackHost =
+                    string.Equals(RequestHost, "127.0.0.1", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(RequestHost, "localhost", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(RequestHost, "::1", StringComparison.OrdinalIgnoreCase);
+                bool IsTunnelHost = RequestHost.EndsWith(
+                    ".trycloudflare.com",
+                    StringComparison.OrdinalIgnoreCase
+                );
+                if (!IsLoopbackHost && !IsTunnelHost)
+                {
+                    return false;
+                }
+                if (Origin.Length == 0)
+                {
+                    return true;
+                }
+                if (
+                    !Uri.TryCreate(Origin, UriKind.Absolute, out Uri? OriginUri)
+                    || OriginUri.UserInfo.Length > 0
+                    || OriginUri.Query.Length > 0
+                    || OriginUri.Fragment.Length > 0
+                    || (OriginUri.AbsolutePath.Length > 0 && OriginUri.AbsolutePath != "/")
+                )
+                {
+                    return false;
+                }
+
+                string OriginHost = OriginUri.Host.Trim('[', ']');
+                if (!string.Equals(OriginHost, RequestHost, StringComparison.OrdinalIgnoreCase))
+                {
+                    return false;
+                }
+                int RequestPort =
+                    Context.Request.Host.Port ?? (OriginUri.Scheme == "https" ? 443 : 80);
+                if (OriginUri.Port != RequestPort)
+                {
+                    return false;
+                }
+                return IsTunnelHost
+                    ? string.Equals(OriginUri.Scheme, "https", StringComparison.OrdinalIgnoreCase)
+                    : string.Equals(OriginUri.Scheme, "http", StringComparison.OrdinalIgnoreCase);
             }
             async Task DisconnectServer()
             {
@@ -470,6 +522,20 @@ namespace OpenGate
                             .WithHttpTransport()
                             .WithToolsFromAssembly(serializerOptions: CreateSerializerOptions());
                         StartedHost = WebApplicationBuilder.Build();
+                        _ = StartedHost.Use(async (Context, Next) =>
+                        {
+                            if (
+                                Context.Request.Path.StartsWithSegments(
+                                    new PathString(ServerEndpoint)
+                                )
+                                && !IsAllowedMCPRequest(Context)
+                            )
+                            {
+                                Context.Response.StatusCode = StatusCodes.Status403Forbidden;
+                                return;
+                            }
+                            await Next();
+                        });
                         _ = StartedHost.MapMcp(ServerEndpoint);
                         await StartedHost.StartAsync();
                         ServerHost = StartedHost;
