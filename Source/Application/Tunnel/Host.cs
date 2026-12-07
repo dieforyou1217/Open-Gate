@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 using OpenGate.Activity;
@@ -9,6 +10,8 @@ namespace OpenGate.Tunnel
     internal sealed partial class Host : IAsyncDisposable
     {
         private Process? Process;
+
+        private nint JobHandle;
 
         private TaskCompletionSource<string>? URLReady;
 
@@ -162,6 +165,7 @@ namespace OpenGate.Tunnel
                 throw new InvalidOperationException("Could not start cloudflared: " + Ex.Message, Ex);
             }
             Host.Process = Process;
+            Host.AssignToJob();
             Process.BeginOutputReadLine();
             Process.BeginErrorReadLine();
             using (
@@ -238,12 +242,141 @@ namespace OpenGate.Tunnel
             }
             catch (Exception) { }
             TunnelProcess.Dispose();
+            if (JobHandle != 0)
+            {
+                _ = CloseHandle(JobHandle);
+                JobHandle = 0;
+            }
         }
 
         public async ValueTask DisposeAsync()
         {
             await StopAsync();
         }
+
+        private void AssignToJob()
+        {
+            // Put cloudflared in a kill-on-close job so the OS terminates it
+            // whenever this app exits for any reason (normal exit, Ctrl+C
+            // during startup, window close, or crash). Without this, abrupt
+            // app death mid-start orphans a live public tunnel.
+            try
+            {
+                JobHandle = CreateJobObjectW(nint.Zero, null);
+                if (JobHandle == 0)
+                {
+                    App.Warning("Could not create a job object for cloudflared.");
+                    return;
+                }
+                JobObjectExtendedLimitInformation Info = new();
+                Info.BasicLimitInformation.LimitFlags = JobObjectLimitKillOnJobClose;
+                bool Limited = SetInformationJobObject(
+                    JobHandle,
+                    JobObjectExtendedLimitInformationClass,
+                    ref Info,
+                    (uint)Marshal.SizeOf<JobObjectExtendedLimitInformation>()
+                );
+                bool Assigned =
+                    Limited
+                    && Process != null
+                    && AssignProcessToJobObject(JobHandle, Process.Handle);
+                if (!Assigned)
+                {
+                    App.Warning(
+                        "Could not assign cloudflared to a kill-on-close job object."
+                    );
+                    _ = CloseHandle(JobHandle);
+                    JobHandle = 0;
+                }
+            }
+            catch (Exception Ex)
+            {
+                App.Warning("Could not assign cloudflared to a job object: " + Ex.Message);
+                if (JobHandle != 0)
+                {
+                    _ = CloseHandle(JobHandle);
+                    JobHandle = 0;
+                }
+            }
+        }
+
+        private const uint JobObjectLimitKillOnJobClose = 0x00002000;
+
+        private const int JobObjectExtendedLimitInformationClass = 9;
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct JobObjectBasicLimitInformation
+        {
+            public long PerProcessUserTimeQuota;
+
+            public long PerJobUserTimeQuota;
+
+            public uint LimitFlags;
+
+            public nuint MinimumWorkingSetSize;
+
+            public nuint MaximumWorkingSetSize;
+
+            public uint ActiveProcessLimit;
+
+            public nuint Affinity;
+
+            public uint PriorityClass;
+
+            public uint SchedulingClass;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct JobObjectIoCounters
+        {
+            public ulong ReadOperationCount;
+
+            public ulong WriteOperationCount;
+
+            public ulong OtherOperationCount;
+
+            public ulong ReadTransferCount;
+
+            public ulong WriteTransferCount;
+
+            public ulong OtherTransferCount;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct JobObjectExtendedLimitInformation
+        {
+            public JobObjectBasicLimitInformation BasicLimitInformation;
+
+            public JobObjectIoCounters IoInfo;
+
+            public nuint ProcessMemoryLimit;
+
+            public nuint JobMemoryLimit;
+
+            public nuint PeakProcessMemoryUsed;
+
+            public nuint PeakJobMemoryUsed;
+        }
+
+        [LibraryImport("kernel32.dll", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
+        private static partial nint CreateJobObjectW(nint SecurityAttributes, string? Name);
+
+        [LibraryImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static partial bool SetInformationJobObject(
+            nint JobHandle,
+            int JobObjectInfoClass,
+            ref JobObjectExtendedLimitInformation JobObjectInfo,
+            uint JobObjectInfoLength
+        );
+
+        [LibraryImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static partial bool AssignProcessToJobObject(nint JobHandle, nint ProcessHandle);
+
+        [LibraryImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static partial bool CloseHandle(nint Object);
 
         private void OnOutputLine(string? Line)
         {
