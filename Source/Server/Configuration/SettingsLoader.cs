@@ -1,4 +1,3 @@
-using System.Runtime.InteropServices;
 using System.Text.Json;
 
 namespace OpenGate.Server.Configuration
@@ -75,44 +74,29 @@ namespace OpenGate.Server.Configuration
                 .Workspaces?.Where(Workspace => Workspace != null)
                 .ToList()
                 ?? [];
-            ServerSettings ServerSettings = Settings;
-            PolicySettings PolicySettings;
-            if (ServerSettings.SensitivePolicy == null)
-            {
-                PolicySettings = ServerSettings.SensitivePolicy = new PolicySettings();
-            }
-            PolicySettings = Settings.SensitivePolicy;
-            if (PolicySettings.BlockedPatterns == null)
-            {
-                List<string> List =
-                    PolicySettings.BlockedPatterns = new PolicySettings().BlockedPatterns
-                ;
-            }
-            ServerSettings = Settings;
-            if (ServerSettings.Limits == null)
-            {
-                LimitSettings LimitSettings = ServerSettings.Limits = new LimitSettings();
-            }
+            Settings.SensitivePolicy ??= new PolicySettings();
+            Settings.SensitivePolicy.BlockedPatterns ??= new PolicySettings().BlockedPatterns;
+            Settings.Limits ??= new LimitSettings();
             return Settings;
         }
 
         private static ServerSettings CreateDefaultSettings()
         {
-            ServerSettings ServerSettings = new();
-            int Num = 1;
-            List<WorkspaceEntry> List = new(Num);
-            CollectionsMarshal.SetCount(List, Num);
-            CollectionsMarshal.AsSpan(List)[0] = new WorkspaceEntry
+            return new ServerSettings
             {
-                WorkspaceID = "MainWorkspace",
-                DisplayName = "Main Workspace",
-                RootPath = "C:\\Path\\To\\Your\\Workspace",
-                Enabled = false,
+                Workspaces =
+                [
+                    new WorkspaceEntry
+                    {
+                        WorkspaceID = "MainWorkspace",
+                        DisplayName = "Main Workspace",
+                        RootPath = "C:\\Path\\To\\Your\\Workspace",
+                        Enabled = false,
+                    },
+                ],
+                SensitivePolicy = new PolicySettings(),
+                Limits = new LimitSettings(),
             };
-            ServerSettings.Workspaces = List;
-            ServerSettings.SensitivePolicy = new PolicySettings();
-            ServerSettings.Limits = new LimitSettings();
-            return ServerSettings;
         }
 
         private static JsonSerializerOptions CreateJsonOptions()
@@ -120,6 +104,7 @@ namespace OpenGate.Server.Configuration
             return new JsonSerializerOptions
             {
                 PropertyNamingPolicy = null,
+                PropertyNameCaseInsensitive = true,
                 WriteIndented = true,
                 ReadCommentHandling = JsonCommentHandling.Skip,
                 AllowTrailingCommas = true,
