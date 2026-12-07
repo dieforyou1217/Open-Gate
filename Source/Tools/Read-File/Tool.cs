@@ -40,20 +40,22 @@ namespace OpenGate.Tools.ReadFile
             )]
                 int? EndLine = null,
             [Description(
-                "Number of lines for Lines and Tail modes. Capped at the configured maximum line count."
+                "Number of lines for Lines and Tail modes. Values above the configured maximum line count are rejected."
             )]
                 int? LineCount = null,
             [Description("0-based byte offset for Bytes mode. Negative values are rejected.")]
                 long? StartByte = null,
             [Description(
-                "Number of bytes for Bytes mode. Capped at the configured maximum byte count."
+                "Number of bytes for Bytes mode. Values above the configured maximum byte count are rejected."
             )]
                 int? ByteCount = null,
             [Description(
-                "Maximum input bytes scanned by Text, Lines, Tail, and Search modes. Capped at the configured scan limit."
+                "Maximum input bytes scanned by Text, Lines, Tail, and Search modes. Values above the configured scan limit are rejected."
             )]
                 long? MaxScanBytes = null,
-            [Description("Search text for Search mode. Required in Search mode.")]
+            [Description(
+                "Search text for Search mode. Required in Search mode. Search operates line by line; values containing line breaks are rejected."
+            )]
                 string? SearchQuery = null,
             [Description("Search matching kind: Literal (default), WholeWord, or Regex.")]
                 string SearchMode = "Literal",
@@ -62,15 +64,15 @@ namespace OpenGate.Tools.ReadFile
             )]
                 bool CaseSensitive = false,
             [Description(
-                "Maximum matches returned by Search mode. Capped at the configured match limit."
+                "Maximum matches returned by Search mode. Values above the configured match limit are rejected."
             )]
                 int? MaxMatches = null,
             [Description(
-                "Lines of context before each Search match. Capped at the configured context limit."
+                "Lines of context before each Search match. Values above the configured context limit are rejected."
             )]
                 int ContextBeforeLines = 2,
             [Description(
-                "Lines of context after each Search match. Capped at the configured context limit."
+                "Lines of context after each Search match. Values above the configured context limit are rejected."
             )]
                 int ContextAfterLines = 2,
             [Description(
@@ -94,7 +96,7 @@ namespace OpenGate.Tools.ReadFile
             [Description("Whether a SHA-256 hash of the full file is included. Default false.")]
                 bool IncludeSHA256 = false,
             [Description(
-                "Maximum characters in returned content. Longer results are truncated with continuation fields. Capped at the configured output limit."
+                "Maximum characters in returned content. Longer results are truncated with continuation fields. Values above the configured output limit are rejected."
             )]
                 int? MaxOutputCharacters = null
         )

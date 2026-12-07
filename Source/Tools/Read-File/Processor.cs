@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.Globalization;
-using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -102,13 +101,10 @@ namespace OpenGate.Tools.ReadFile
         {
             string Json = JsonSerializer.Serialize(Result, CreateJsonOptions());
             CallToolResult CallToolResult = new();
-            int Num = 1;
-            List<ContentBlock> List = new(Num);
-            CollectionsMarshal.SetCount(List, Num);
-            CollectionsMarshal.AsSpan(List)[0] = new TextContentBlock
-            {
-                Text = Result.Content ?? string.Empty,
-            };
+            List<ContentBlock> List =
+            [
+                new TextContentBlock { Text = Result.Content ?? string.Empty },
+            ];
             CallToolResult.Content = List;
             CallToolResult.StructuredContent = JsonDocument.Parse(Json).RootElement.Clone();
             CallToolResult.IsError = false;
@@ -383,16 +379,20 @@ namespace OpenGate.Tools.ReadFile
                 4096,
                 leaveOpen: true
             );
+            BoundedLineReader LineReader = new(StreamReader, Encoding);
             Queue<(int, string)> Queue = new();
             while (true)
             {
-                string? Text2 = StreamReader.ReadLine();
+                string? Text2 = LineReader.ReadLine(
+                    Math.Max(0L, Num3 - Num7),
+                    out long LineBytes
+                );
                 if (Text2 == null)
                 {
                     break;
                 }
                 Num6++;
-                Num7 += EstimateLineBytes(Text2, Encoding);
+                Num7 += LineBytes;
                 if (Num7 > Num3)
                 {
                     if (UseTail)
@@ -432,7 +432,7 @@ namespace OpenGate.Tools.ReadFile
                     Num5 = Num6;
                     if (List.Count >= Num)
                     {
-                        if (StreamReader.ReadLine() != null)
+                        if (LineReader.HasNextLine())
                         {
                             Flag = true;
                         }
@@ -442,17 +442,7 @@ namespace OpenGate.Tools.ReadFile
             }
             if (UseTail)
             {
-                int Count = Queue.Count;
-                List<(int, string)> List2 = new(Count);
-                CollectionsMarshal.SetCount(List2, Count);
-                Span<(int, string)> Span = CollectionsMarshal.AsSpan(List2);
-                int Num9 = 0;
-                foreach ((int, string) Item in Queue)
-                {
-                    Span[Num9] = Item;
-                    Num9++;
-                }
-                List<(int, string)> List3 = List2;
+                List<(int, string)> List3 = [.. Queue];
                 if (List3.Count > 0)
                 {
                     Num4 = List3[0].Item1;
@@ -479,7 +469,9 @@ namespace OpenGate.Tools.ReadFile
                 EndLine = (List.Count > 0) ? new int?(Num5) : null,
                 LinesReturned = List.Count,
                 Truncated = Flag,
-                NextStartLine = (Flag && !UseTail && Num5 > 0) ? new int?(Num5 + 1) : null,
+                NextStartLine = (Flag && !UseTail)
+                    ? new int?(Num5 > 0 ? Num5 + 1 : Num6)
+                    : null,
                 Content = Content,
             };
         }
@@ -504,6 +496,12 @@ namespace OpenGate.Tools.ReadFile
             if (string.IsNullOrEmpty(Request.SearchQuery))
             {
                 throw new InvalidOperationException("SearchQuery is required when Mode is Search.");
+            }
+            if (Request.SearchQuery.Contains('\n') || Request.SearchQuery.Contains('\r'))
+            {
+                throw new InvalidOperationException(
+                    "SearchQuery must not contain line breaks. Search operates line by line."
+                );
             }
             switch (Text)
             {
@@ -581,6 +579,7 @@ namespace OpenGate.Tools.ReadFile
                         int Num3 = 0;
                         int Num4 = 0;
                         int Num5 = 0;
+                        int LastEmittedLineNumber = 0;
                         long Num6 = 0L;
                         bool Flag = false;
                         using StreamReader StreamReader = new(
@@ -590,15 +589,19 @@ namespace OpenGate.Tools.ReadFile
                             4096,
                             leaveOpen: true
                         );
+                        BoundedLineReader LineReader = new(StreamReader, Encoding);
                         while (true)
                         {
-                            string? Text3 = StreamReader.ReadLine();
+                            string? Text3 = LineReader.ReadLine(
+                                Math.Max(0L, Num - Num6),
+                                out long LineBytes
+                            );
                             if (Text3 == null)
                             {
                                 break;
                             }
                             Num4++;
-                            Num6 += EstimateLineBytes(Text3, Encoding);
+                            Num6 += LineBytes;
                             if (Num6 > Num)
                             {
                                 Flag = true;
@@ -629,7 +632,13 @@ namespace OpenGate.Tools.ReadFile
                                     Flag = true;
                                     break;
                                 }
-                                if (Num3 > 0)
+                                int FirstBlockLineNumber =
+                                    Queue.Count > 0 ? Queue.Peek().Item1 : Num4;
+                                if (
+                                    Num3 > 0
+                                    && LastEmittedLineNumber > 0
+                                    && FirstBlockLineNumber > LastEmittedLineNumber + 1
+                                )
                                 {
                                     List.Add("--");
                                 }
@@ -644,10 +653,12 @@ namespace OpenGate.Tools.ReadFile
                                             IsMatchLine: false
                                         )
                                     );
+                                    LastEmittedLineNumber = Item.Item1;
                                 }
                                 List.Add(
                                     FormatSingleLine(Num4, Text3, Text2, NewlineMode2, IsMatchLine: true)
                                 );
+                                LastEmittedLineNumber = Num4;
                                 Num3++;
                                 Num5 = ContextAfterLines;
                                 Queue.Clear();
@@ -657,6 +668,7 @@ namespace OpenGate.Tools.ReadFile
                                 List.Add(
                                     FormatSingleLine(Num4, Text3, Text2, NewlineMode2, IsMatchLine: false)
                                 );
+                                LastEmittedLineNumber = Num4;
                                 Num5--;
                             }
                             else if (ContextBeforeLines > 0)
@@ -685,7 +697,6 @@ namespace OpenGate.Tools.ReadFile
                             NewlineMode = NewlineMode,
                             MatchCount = Num3,
                             Truncated = Flag,
-                            NextStartLine = Flag ? new int?(Num4) : null,
                             Content = Content,
                         };
                     }
@@ -709,6 +720,119 @@ namespace OpenGate.Tools.ReadFile
                         CaseSensitive ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase
                     )
                 : Pattern?.IsMatch(Line) ?? false;
+        }
+
+        private sealed class BoundedLineReader
+        {
+            private readonly StreamReader StreamReaderObject;
+            private readonly Encoding EncodingObject;
+            private readonly char[] Buffer = new char[4096];
+            private int Position;
+            private int Count;
+
+            internal BoundedLineReader(StreamReader StreamReaderObject, Encoding EncodingObject)
+            {
+                this.StreamReaderObject = StreamReaderObject;
+                this.EncodingObject = EncodingObject;
+            }
+
+            internal bool HasNextLine()
+            {
+                return Position < Count || StreamReaderObject.Peek() >= 0;
+            }
+
+            internal string? ReadLine(long StorageLimitCharacters, out long EstimatedBytes)
+            {
+                StringBuilder Builder = new();
+                long ByteCount = 0;
+                bool HasData = false;
+                while (true)
+                {
+                    if (Position >= Count && !FillBuffer())
+                    {
+                        break;
+                    }
+                    int Start = Position;
+                    int Index = Start;
+                    while (Index < Count && Buffer[Index] != '\n' && Buffer[Index] != '\r')
+                    {
+                        Index++;
+                    }
+                    if (Index >= Count)
+                    {
+                        AppendSegment(
+                            Builder,
+                            Start,
+                            Count - Start,
+                            StorageLimitCharacters,
+                            ref ByteCount
+                        );
+                        Position = Index;
+                        HasData = true;
+                        continue;
+                    }
+                    AppendSegment(
+                        Builder,
+                        Start,
+                        Index - Start,
+                        StorageLimitCharacters,
+                        ref ByteCount
+                    );
+                    HasData = true;
+                    char Terminator = Buffer[Index];
+                    Position = Index + 1;
+                    if (Terminator == '\r')
+                    {
+                        if (Position >= Count)
+                        {
+                            _ = FillBuffer();
+                        }
+                        if (Position < Count && Buffer[Position] == '\n')
+                        {
+                            Position++;
+                        }
+                    }
+                    EstimatedBytes =
+                        ByteCount + EncodingObject.GetByteCount(Environment.NewLine);
+                    return Builder.ToString();
+                }
+                if (!HasData)
+                {
+                    EstimatedBytes = 0;
+                    return null;
+                }
+                EstimatedBytes = ByteCount + EncodingObject.GetByteCount(Environment.NewLine);
+                return Builder.ToString();
+            }
+
+            private bool FillBuffer()
+            {
+                Count = StreamReaderObject.Read(Buffer, 0, Buffer.Length);
+                Position = 0;
+                return Count > 0;
+            }
+
+            private void AppendSegment(
+                StringBuilder Builder,
+                int Start,
+                int Length,
+                long StorageLimitCharacters,
+                ref long ByteCount
+            )
+            {
+                if (Length <= 0)
+                {
+                    return;
+                }
+                ByteCount += EncodingObject.GetByteCount(Buffer.AsSpan(Start, Length));
+                long Remaining = StorageLimitCharacters - Builder.Length;
+                if (Remaining <= 0)
+                {
+                    return;
+                }
+                int AppendCount = (int)Math.Min((long)Length, Remaining);
+                Builder.Append(Buffer, Start, AppendCount);
+            }
         }
 
         private static string FormatLines(
@@ -976,6 +1100,7 @@ namespace OpenGate.Tools.ReadFile
                 Mode == "Metadata"
                 && (
                     Request.SearchQuery != null
+                    || Request.MaxMatches.HasValue
                     || Request.StartByte.HasValue
                     || Request.ByteCount.HasValue
                     || Request.StartLine.HasValue
@@ -1129,11 +1254,6 @@ namespace OpenGate.Tools.ReadFile
             };
         }
 
-        private static long EstimateLineBytes(string Line, Encoding EncodingObject)
-        {
-            return EncodingObject.GetByteCount(Line) + EncodingObject.GetByteCount(Environment.NewLine);
-        }
-
         private static void ApplyOutputLimit(Result Result, Request Request, LimitSettings Limits)
         {
             int Num = Request.MaxOutputCharacters ?? Limits.DefaultMaxOutputCharacters;
@@ -1149,6 +1269,78 @@ namespace OpenGate.Tools.ReadFile
                 if (Num2 > 0 && char.IsHighSurrogate(Result.Content[Num2 - 1]))
                 {
                     Num2--;
+                }
+                if (
+                    Result.Mode == "Bytes"
+                    && Result.StartByte.HasValue
+                    && Result.BytesReturned.HasValue
+                )
+                {
+                    long RepresentedBytes;
+                    if (Result.ContentFormat == "Hex")
+                    {
+                        Num2 -= Num2 % 2;
+                        RepresentedBytes = Num2 / 2;
+                    }
+                    else if (Result.ContentFormat == "Base64")
+                    {
+                        Num2 -= Num2 % 4;
+                        RepresentedBytes = (Num2 / 4) * 3L;
+                    }
+                    else
+                    {
+                        RepresentedBytes = Result.BytesReturned.Value;
+                    }
+                    if (RepresentedBytes < Result.BytesReturned.Value)
+                    {
+                        Result.BytesReturned = RepresentedBytes;
+                        Result.NextStartByte = Result.StartByte.Value + RepresentedBytes;
+                    }
+                }
+                else if (
+                    (Result.Mode == "Text" || Result.Mode == "Lines" || Result.Mode == "Tail")
+                    && Result.StartLine.HasValue
+                    && Result.LinesReturned.HasValue
+                )
+                {
+                    int OriginalStartLine = Result.StartLine.Value;
+                    if (Num2 == 0)
+                    {
+                        Result.StartLine = null;
+                        Result.EndLine = null;
+                        Result.LinesReturned = 0;
+                        Result.NextStartLine = OriginalStartLine;
+                    }
+                    else
+                    {
+                        string Candidate = Result.Content[..Num2];
+                        int NewlineCount = Candidate.Count('\n');
+                        int CompleteLines;
+                        int LastReturnedLine;
+                        if (Candidate.EndsWith('\n'))
+                        {
+                            CompleteLines = NewlineCount;
+                            LastReturnedLine = OriginalStartLine + CompleteLines - 1;
+                            Result.NextStartLine = OriginalStartLine + CompleteLines;
+                        }
+                        else if (
+                            Num2 < Result.Content.Length
+                            && (Result.Content[Num2] == '\n' || Result.Content[Num2] == '\r')
+                        )
+                        {
+                            CompleteLines = NewlineCount + 1;
+                            LastReturnedLine = OriginalStartLine + CompleteLines - 1;
+                            Result.NextStartLine = LastReturnedLine + 1;
+                        }
+                        else
+                        {
+                            CompleteLines = NewlineCount + 1;
+                            LastReturnedLine = OriginalStartLine + CompleteLines - 1;
+                            Result.NextStartLine = LastReturnedLine;
+                        }
+                        Result.LinesReturned = CompleteLines;
+                        Result.EndLine = LastReturnedLine;
+                    }
                 }
                 Result.Content = Result.Content[..Num2];
                 Result.Truncated = true;

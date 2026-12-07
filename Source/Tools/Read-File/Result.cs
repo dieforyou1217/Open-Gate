@@ -50,7 +50,7 @@ namespace OpenGate.Tools.ReadFile
         public bool Truncated { get; set; }
 
         [Description(
-            "Line to pass as StartLine to continue a truncated line-based read, when applicable."
+            "Line to pass as StartLine to continue a truncated line-based read, when applicable. Always null in Search mode."
         )]
         public int? NextStartLine { get; set; }
 
