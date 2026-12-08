@@ -13,6 +13,11 @@ namespace OpenGate.Server.Configuration
         public int DefaultMaxMatches { get; set; } = 200;
     }
 
+    internal sealed class ToolSettings
+    {
+        public bool ReadFile { get; set; } = true;
+    }
+
     internal sealed class ReadFilePermissionSettings
     {
         public bool AllowSearch { get; set; } = true;
