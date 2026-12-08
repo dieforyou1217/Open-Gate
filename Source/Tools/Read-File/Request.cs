@@ -14,6 +14,9 @@ namespace OpenGate.Tools.ReadFile
         public string SearchMode { get; set; } = "Literal";
         public bool CaseSensitive { get; set; }
         public int? MaxMatches { get; set; }
+        public long MatchOffset { get; set; }
+        public long ScanStartByte { get; set; }
+        public string? SearchSnapshot { get; set; }
         public int ContextBeforeLines { get; set; } = 2;
         public int ContextAfterLines { get; set; } = 2;
         public string Encoding { get; set; } = "Auto";

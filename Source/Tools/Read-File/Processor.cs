@@ -33,6 +33,13 @@ namespace OpenGate.Tools.ReadFile
         internal static Result Execute(Request Request, ServerSettings Settings)
         {
             LimitSettings Limits = ValidateLimits(Settings.Limits);
+            // Access is global by default: the ReadFile permission
+            // settings ship unrestricted (every capability allowed,
+            // sensitive-file blocking off) and only restrict reads when
+            // the user explicitly turns them down in Configure
+            // Permissions. Windows ACLs still apply at open time, the
+            // tool on/off switch in Tool.Execute still applies, and
+            // resource limits above still paginate results.
             ReadFilePermissionSettings Permissions =
                 Settings.ReadFile
                 ?? throw new InvalidOperationException("Local configuration is invalid.");
@@ -81,12 +88,54 @@ namespace OpenGate.Tools.ReadFile
                 Permissions.AllowNetworkPaths,
                 Permissions.AllowHiddenOrSystemFiles
             );
+            // Existence is established before the sensitive-file guard so
+            // a nonexistent path is diagnosed as not-found (and a
+            // directory as a directory), not as a permissions block: the
+            // guard cannot verify aliases of a file that does not exist
+            // and would otherwise misreport both cases.
+            if (Directory.Exists(Text2))
+            {
+                throw new InvalidOperationException(
+                    "Requested path is a directory, not a file."
+                );
+            }
+            if (!File.Exists(Text2))
+            {
+                throw new FileNotFoundException("Requested file was not found.");
+            }
             if (Permissions.BlockSensitiveFiles)
             {
                 PolicyGuard.EnsureFileAllowed(Text2);
             }
             using FileStream StreamObject = PathGuard.OpenReadStream(Text2, Permissions.FollowLinks);
+            string FinalPath = PathGuard.EnsureOpenedStreamTargetAllowed(
+                StreamObject,
+                Permissions.AllowNetworkPaths,
+                Permissions.AllowHiddenOrSystemFiles,
+                Permissions.BlockSensitiveFiles || !Permissions.FollowLinks
+            );
+            if (!Permissions.FollowLinks)
+            {
+                PathGuard.EnsureOpenedStreamDidNotFollowLinks(StreamObject, Text2);
+            }
+            if (Permissions.BlockSensitiveFiles)
+            {
+                PolicyGuard.EnsureFileAllowed(FinalPath);
+            }
             FileInfo FileInfo = new(Text2);
+            // Metadata is taken from the opened handle itself when
+            // available, so size/timestamps describe the same file
+            // object the content is read from, even if the path is
+            // replaced mid-request.
+            bool HasHandleMetadata = PolicyGuard.TryGetHandleMetadata(
+                StreamObject,
+                out long HandleSize,
+                out DateTime HandleCreatedUtc,
+                out DateTime HandleLastWriteUtc,
+                out DateTime HandleLastAccessUtc,
+                out bool HandleIsReadOnly
+            );
+            long EffectiveFileSize = HasHandleMetadata ? HandleSize : FileInfo.Length;
             Result Result = Mode switch
             {
                 "Bytes" => Bytes(
@@ -94,56 +143,80 @@ namespace OpenGate.Tools.ReadFile
                     Limits,
                     Text2,
                     StreamObject,
-                    FileInfo
+                    FileInfo,
+                    EffectiveFileSize
                 ),
                 "Metadata" => Metadata(
                     Request,
                     Text2,
                     StreamObject,
-                    FileInfo
+                    FileInfo,
+                    EffectiveFileSize
                 ),
                 "Search" => Search(
                     Request,
                     Limits,
                     Text2,
                     StreamObject,
-                    FileInfo
+                    FileInfo,
+                    EffectiveFileSize
                 ),
                 "Tail" => Tail(
                     Request,
                     Limits,
                     Text2,
                     StreamObject,
-                    FileInfo
+                    FileInfo,
+                    EffectiveFileSize
                 ),
                 "Lines" => Lines(
                     Request,
                     Limits,
                     Text2,
                     StreamObject,
-                    FileInfo
+                    FileInfo,
+                    EffectiveFileSize
                 ),
-                _ => Text(Request, Limits, Text2, StreamObject, FileInfo),
+                _ => Text(Request, Limits, Text2, StreamObject, FileInfo, EffectiveFileSize),
             };
             if (Request.IncludeMetadata && Permissions.AllowMetadata)
             {
-                Result.CreatedUTC = FileInfo.CreationTimeUtc.ToString(
-                    "O",
-                    CultureInfo.InvariantCulture
-                );
-                Result.LastModifiedUTC = FileInfo.LastWriteTimeUtc.ToString(
-                    "O",
-                    CultureInfo.InvariantCulture
-                );
-                Result.LastAccessUTC = FileInfo.LastAccessTimeUtc.ToString(
-                    "O",
-                    CultureInfo.InvariantCulture
-                );
-                Result.IsReadOnly = FileInfo.IsReadOnly;
+                if (HasHandleMetadata)
+                {
+                    Result.CreatedUTC = HandleCreatedUtc.ToString(
+                        "O",
+                        CultureInfo.InvariantCulture
+                    );
+                    Result.LastModifiedUTC = HandleLastWriteUtc.ToString(
+                        "O",
+                        CultureInfo.InvariantCulture
+                    );
+                    Result.LastAccessUTC = HandleLastAccessUtc.ToString(
+                        "O",
+                        CultureInfo.InvariantCulture
+                    );
+                    Result.IsReadOnly = HandleIsReadOnly;
+                }
+                else
+                {
+                    Result.CreatedUTC = FileInfo.CreationTimeUtc.ToString(
+                        "O",
+                        CultureInfo.InvariantCulture
+                    );
+                    Result.LastModifiedUTC = FileInfo.LastWriteTimeUtc.ToString(
+                        "O",
+                        CultureInfo.InvariantCulture
+                    );
+                    Result.LastAccessUTC = FileInfo.LastAccessTimeUtc.ToString(
+                        "O",
+                        CultureInfo.InvariantCulture
+                    );
+                    Result.IsReadOnly = FileInfo.IsReadOnly;
+                }
             }
             if (Request.IncludeSHA256)
             {
-                if (FileInfo.Length > AbsoluteMaxScanBytes)
+                if (EffectiveFileSize > AbsoluteMaxScanBytes)
                 {
                     throw new InvalidOperationException(
                         $"SHA-256 hashing requires reading the entire file, which exceeds the maximum scan size of {AbsoluteMaxScanBytes} bytes."
@@ -155,53 +228,167 @@ namespace OpenGate.Tools.ReadFile
             return Result;
         }
 
+        private sealed class ResponseSerializationException(Exception Inner)
+            : Exception("Failed to construct the tool response.", Inner)
+        { }
+
         internal static CallToolResult CreateSuccessResult(Result Result)
         {
-            string JSON = JsonSerializer.Serialize(Result, CreateJSONOptions());
             CallToolResult CallToolResult = new();
             List<ContentBlock> List =
             [
                 new TextContentBlock { Text = Result.Content ?? string.Empty },
             ];
             CallToolResult.Content = List;
-            CallToolResult.StructuredContent = JsonDocument.Parse(JSON).RootElement.Clone();
+            try
+            {
+                string JSON = JsonSerializer.Serialize(Result, CreateJSONOptions());
+                CallToolResult.StructuredContent = JsonDocument.Parse(JSON).RootElement.Clone();
+            }
+            catch (Exception Ex)
+                when (Ex is JsonException or NotSupportedException or InvalidOperationException)
+            {
+                // A serialization failure must never be reported as a
+                // configuration or file error (see ClassifyError).
+                throw new ResponseSerializationException(Ex);
+            }
             CallToolResult.IsError = false;
             return CallToolResult;
         }
 
-        internal static McpException CreateSafeError(Exception ExceptionObject)
+        // Structured error classification: every failure is attributed to
+        // the stage that actually failed (file, path, permissions,
+        // configuration, parameters, decoding, response construction, or
+        // an unknown internal fault). Messages keep their established
+        // leading text and add the known cause plus a recovery action.
+        internal static (string Category, string Message) ClassifyError(Exception ExceptionObject)
         {
-            if (ExceptionObject is McpException Result)
+            const string ConfigurationMessage =
+                "Local configuration is invalid. Read-File refused the request. "
+                + "Fix Workspace.json or reset it in Open-Gate under Configure Permissions.";
+            if (ExceptionObject is McpException McpError)
             {
-                return Result;
+                return ("ToolError", McpError.Message);
+            }
+            if (ExceptionObject is ResponseSerializationException)
+            {
+                return ("Internal", "Failed to construct the tool response.");
             }
             string Message = ExceptionObject switch
             {
-                FileNotFoundException => "Requested file was not found.",
-                DirectoryNotFoundException => "Requested path was not found.",
-                UnauthorizedAccessException => "Access to the requested file was denied.",
+                FileNotFoundException =>
+                    "Requested file was not found. Check that the path is correct and the file exists on this PC.",
+                DirectoryNotFoundException =>
+                    "Requested path was not found. Check that the path is correct.",
+                UnauthorizedAccessException =>
+                    "Access to the requested file was denied by Windows: "
+                    + EndSentence(ExceptionObject.Message)
+                    + " Check the file's Windows permissions or choose another file.",
                 PathTooLongException => "The requested path is too long.",
-                DecoderFallbackException => "The file could not be decoded with the selected encoding.",
-                IOException => "The file could not be read.",
-                OperationCanceledException => "The operation was canceled.",
-                InvalidOperationException { InnerException: JsonException } =>
-                    "Local configuration is invalid.",
-                InvalidOperationException => ExceptionObject.Message,
-                ArgumentException => ExceptionObject.Message,
-                RegexMatchTimeoutException => "The search pattern took too long to evaluate.",
+                DecoderFallbackException =>
+                    "The file could not be decoded with the selected encoding. Try a different Encoding, or set DecodingErrors to Replace.",
+                RegexMatchTimeoutException =>
+                    "The search pattern took too long to evaluate. Try a simpler pattern or a Literal search.",
                 TimeoutException => "The operation timed out.",
+                OperationCanceledException => "The operation was canceled.",
+                IOException IoException => ClassifyIOException(IoException).Message,
+                InvalidOperationException InvalidOp => ClassifyInvalidOperation(InvalidOp).Message,
+                ArgumentException ArgException =>
+                    "Invalid request parameters: " + ArgException.Message,
                 NotSupportedException => "The requested path format is not supported.",
-                JsonException => "Local configuration is invalid.",
-                _ => "The file could not be read.",
+                JsonException => ConfigurationMessage,
+                _ => "An internal error occurred in Open-Gate while processing this request.",
             };
-            return new McpException(Message);
+            string Category = ExceptionObject switch
+            {
+                FileNotFoundException or DirectoryNotFoundException => "FileNotFound",
+                UnauthorizedAccessException => "AccessDenied",
+                PathTooLongException => "InvalidPath",
+                DecoderFallbackException => "DecodingFailed",
+                RegexMatchTimeoutException or TimeoutException => "Timeout",
+                OperationCanceledException => "OperationCanceled",
+                IOException IoException => ClassifyIOException(IoException).Category,
+                InvalidOperationException InvalidOp =>
+                    ClassifyInvalidOperation(InvalidOp).Category,
+                ArgumentException => "InvalidParameters",
+                NotSupportedException => "UnsupportedPath",
+                JsonException => "ConfigurationInvalid",
+                _ => "Internal",
+            };
+            return (Category, Message);
+        }
+
+        private static string EndSentence(string Text)
+        {
+            string Trimmed = Text.Trim();
+            return Trimmed.EndsWith('.') ? Trimmed : Trimmed + ".";
+        }
+
+        private static (string Category, string Message) ClassifyIOException(IOException Ex)
+        {
+            int NativeCode = Ex.HResult & 0xFFFF;
+            // ERROR_SHARING_VIOLATION (32) / ERROR_LOCK_VIOLATION (33): the
+            // file is open elsewhere with incompatible sharing, so the
+            // cause is contention, not a generic read failure.
+            if (NativeCode is 32 or 33)
+            {
+                return (
+                    "FileLocked",
+                    "The file could not be read because it is locked or in use by another process."
+                );
+            }
+            return ("FileAccessFailed", "The file could not be read: " + Ex.Message);
+        }
+
+        private static (string Category, string Message) ClassifyInvalidOperation(
+            InvalidOperationException Ex
+        )
+        {
+            string Text = Ex.Message ?? string.Empty;
+            if (
+                Text.Contains("Local configuration", StringComparison.Ordinal)
+                || Ex.InnerException is JsonException
+            )
+            {
+                return (
+                    "ConfigurationInvalid",
+                    "Local configuration is invalid. Read-File refused the request. "
+                    + "Fix Workspace.json or reset it in Open-Gate under Configure Permissions."
+                );
+            }
+            if (Text.Contains("took too long to evaluate", StringComparison.Ordinal))
+            {
+                return (
+                    "Timeout",
+                    EndSentence(Text) + " Try a simpler pattern or a Literal search."
+                );
+            }
+            if (Text.Contains("by local permissions", StringComparison.Ordinal))
+            {
+                string Guidance = Text.Contains("Configure Tools", StringComparison.Ordinal)
+                    ? " Review Configure Tools in Open-Gate."
+                    : " Review Configure Permissions in Open-Gate.";
+                return ("PermissionBlocked", EndSentence(Text) + Guidance);
+            }
+            if (
+                Text.Contains("Device paths are not allowed", StringComparison.Ordinal)
+                || Text.Contains("Alternate data streams", StringComparison.Ordinal)
+                || Text.Contains("Requested path is a directory", StringComparison.Ordinal)
+                || Text.Contains("Path is required", StringComparison.Ordinal)
+                || Text.Contains("invalid characters", StringComparison.Ordinal)
+            )
+            {
+                return ("InvalidPath", Text);
+            }
+            return ("InvalidRequest", Text);
         }
 
         private static Result Metadata(
             Request Request,
             string FullPath,
             FileStream StreamObject,
-            FileInfo FileInfoObject
+            FileInfo FileInfoObject,
+            long HandleFileSize
         )
         {
             string Encoding = DetectEncodingName(StreamObject, Request.Encoding);
@@ -209,7 +396,7 @@ namespace OpenGate.Tools.ReadFile
             {
                 Path = FullPath,
                 Mode = "Metadata",
-                FileSizeBytes = FileInfoObject.Length,
+                FileSizeBytes = HandleFileSize,
                 Encoding = Encoding,
                 ContentFormat = "Plain",
                 NewlineMode = NormalizeValue(Request.NewlineMode, "Preserve"),
@@ -223,7 +410,8 @@ namespace OpenGate.Tools.ReadFile
             LimitSettings Limits,
             string FullPath,
             FileStream StreamObject,
-            FileInfo FileInfoObject
+            FileInfo FileInfoObject,
+            long HandleFileSize
         )
         {
             long ValueOrDefault = Request.StartByte.GetValueOrDefault();
@@ -249,7 +437,7 @@ namespace OpenGate.Tools.ReadFile
                     "Bytes mode supports only Hex or Base64 ContentFormat."
                 );
             }
-            if (ValueOrDefault > FileInfoObject.Length)
+            if (ValueOrDefault > HandleFileSize)
             {
                 throw new InvalidOperationException("StartByte is beyond the end of the file.");
             }
@@ -269,12 +457,12 @@ namespace OpenGate.Tools.ReadFile
             string Content =
                 (Text == "Base64") ? Convert.ToBase64String(SubArray) : Convert.ToHexString(SubArray)
             ;
-            bool Flag = ValueOrDefault + I < FileInfoObject.Length;
+            bool Flag = ValueOrDefault + I < HandleFileSize;
             return new Result
             {
                 Path = FullPath,
                 Mode = "Bytes",
-                FileSizeBytes = FileInfoObject.Length,
+                FileSizeBytes = HandleFileSize,
                 Encoding = "Binary",
                 ContentFormat = Text,
                 NewlineMode = "Preserve",
@@ -291,7 +479,8 @@ namespace OpenGate.Tools.ReadFile
             LimitSettings Limits,
             string FullPath,
             FileStream StreamObject,
-            FileInfo FileInfoObject
+            FileInfo FileInfoObject,
+            long HandleFileSize
         )
         {
             Request ClonedRequest = CloneRequest(Request);
@@ -304,6 +493,7 @@ namespace OpenGate.Tools.ReadFile
                 FullPath,
                 StreamObject,
                 FileInfoObject,
+                HandleFileSize,
                 "Text",
                 UseTail: false
             );
@@ -314,7 +504,8 @@ namespace OpenGate.Tools.ReadFile
             LimitSettings Limits,
             string FullPath,
             FileStream StreamObject,
-            FileInfo FileInfoObject
+            FileInfo FileInfoObject,
+            long HandleFileSize
         )
         {
             Request ClonedRequest = CloneRequest(Request);
@@ -326,6 +517,7 @@ namespace OpenGate.Tools.ReadFile
                 FullPath,
                 StreamObject,
                 FileInfoObject,
+                HandleFileSize,
                 "Lines",
                 UseTail: false
             );
@@ -336,7 +528,8 @@ namespace OpenGate.Tools.ReadFile
             LimitSettings Limits,
             string FullPath,
             FileStream StreamObject,
-            FileInfo FileInfoObject
+            FileInfo FileInfoObject,
+            long HandleFileSize
         )
         {
             Request ClonedRequest = CloneRequest(Request);
@@ -347,6 +540,7 @@ namespace OpenGate.Tools.ReadFile
                 FullPath,
                 StreamObject,
                 FileInfoObject,
+                HandleFileSize,
                 "Tail",
                 UseTail: true
             );
@@ -358,6 +552,7 @@ namespace OpenGate.Tools.ReadFile
             string FullPath,
             FileStream StreamObject,
             FileInfo FileInfoObject,
+            long HandleFileSize,
             string ModeName,
             bool UseTail
         )
@@ -501,7 +696,7 @@ namespace OpenGate.Tools.ReadFile
             {
                 Path = FullPath,
                 Mode = ModeName,
-                FileSizeBytes = FileInfoObject.Length,
+                FileSizeBytes = HandleFileSize,
                 Encoding = GetEncodingName(Encoding),
                 ContentFormat = Text,
                 NewlineMode = NewlineMode,
@@ -521,7 +716,8 @@ namespace OpenGate.Tools.ReadFile
             LimitSettings Limits,
             string FullPath,
             FileStream StreamObject,
-            FileInfo FileInfoObject
+            FileInfo FileInfoObject,
+            long HandleFileSize
         )
         {
             string Text = NormalizeValue(Request.SearchMode, "Literal");
@@ -555,6 +751,18 @@ namespace OpenGate.Tools.ReadFile
                         {
                             throw new InvalidOperationException(
                                 $"MaxMatches must be between 1 and {AbsoluteMaxMatches}."
+                            );
+                        }
+                        if (Request.MatchOffset < 0)
+                        {
+                            throw new InvalidOperationException(
+                                "MatchOffset must be greater than or equal to 0."
+                            );
+                        }
+                        if (Request.ScanStartByte < 0)
+                        {
+                            throw new InvalidOperationException(
+                                "ScanStartByte must be greater than or equal to 0."
                             );
                         }
                         if (ContextBeforeLines < 0 || ContextBeforeLines > AbsoluteMaxContextLines)
@@ -612,13 +820,24 @@ namespace OpenGate.Tools.ReadFile
                                 : null
                         ;
                         Stopwatch Stopwatch = Stopwatch.StartNew();
+                        string CurrentSnapshot = ComputeSnapshotId(
+                            StreamObject,
+                            HandleFileSize,
+                            FullPath,
+                            Text,
+                            Request.SearchQuery,
+                            Request.CaseSensitive
+                        );
+                        ValidateSearchSnapshot(Request.SearchSnapshot, CurrentSnapshot);
                         Queue<(int, string)> Queue = new();
                         List<string> List = [];
+                        List<int> MatchLineIndexes = [];
                         int Num3 = 0;
+                        long MatchesSeen = 0;
                         int Num4 = 0;
                         int Num5 = 0;
                         int LastEmittedLineNumber = 0;
-                        long Num6 = 0L;
+                        long? NextScanByteValue = null;
                         bool Flag = false;
                         using StreamReader StreamReader = new(
                             StreamObject,
@@ -628,10 +847,13 @@ namespace OpenGate.Tools.ReadFile
                             leaveOpen: true
                         );
                         BoundedLineReader LineReader = new(StreamReader, Encoding);
+                        long AbsoluteBytes = 0;
+                        long RequestBytes = 0;
                         while (true)
                         {
+                            long LineStartByte = AbsoluteBytes;
                             string? Text3 = LineReader.ReadLine(
-                                Math.Max(0L, Num - Num6),
+                                Math.Max(0L, Num - RequestBytes),
                                 out long LineBytes
                             );
                             if (Text3 == null)
@@ -639,10 +861,32 @@ namespace OpenGate.Tools.ReadFile
                                 break;
                             }
                             Num4++;
-                            Num6 += LineBytes;
-                            if (Num6 > Num)
+                            AbsoluteBytes += LineBytes;
+                            if (LineStartByte < Request.ScanStartByte)
+                            {
+                                // Scan-continuation discard phase: line
+                                // numbering is preserved, matches here
+                                // belong to earlier scan pages and do not
+                                // count against this request's budget.
+                                // Lines still slide through the
+                                // before-context queue so the first match
+                                // in this segment gets its own preceding
+                                // context.
+                                if (ContextBeforeLines > 0)
+                                {
+                                    Queue.Enqueue((Num4, Text3));
+                                    while (Queue.Count > ContextBeforeLines)
+                                    {
+                                        _ = Queue.Dequeue();
+                                    }
+                                }
+                                continue;
+                            }
+                            RequestBytes += LineBytes;
+                            if (RequestBytes > Num)
                             {
                                 Flag = true;
+                                NextScanByteValue = LineStartByte;
                                 break;
                             }
                             if (
@@ -665,41 +909,62 @@ namespace OpenGate.Tools.ReadFile
                                 )
                             )
                             {
-                                if (Num3 >= Num2)
+                                MatchesSeen++;
+                                if (MatchesSeen <= Request.MatchOffset)
                                 {
-                                    Flag = true;
-                                    break;
+                                    // Paging: this match belongs to an
+                                    // earlier page. Do not emit it or its
+                                    // after-context, but slide the
+                                    // before-context queue through it so
+                                    // the next emitted match gets its own
+                                    // preceding lines (adjacent matches
+                                    // are context for each other).
+                                    Num5 = 0;
+                                    Queue.Enqueue((Num4, Text3));
+                                    while (Queue.Count > ContextBeforeLines)
+                                    {
+                                        _ = Queue.Dequeue();
+                                    }
                                 }
-                                int FirstBlockLineNumber =
-                                    Queue.Count > 0 ? Queue.Peek().Item1 : Num4;
-                                if (
-                                    Num3 > 0
-                                    && LastEmittedLineNumber > 0
-                                    && FirstBlockLineNumber > LastEmittedLineNumber + 1
-                                )
+                                else
                                 {
-                                    List.Add("--");
-                                }
-                                foreach ((int, string) Item in Queue)
-                                {
+                                    if (Num3 >= Num2)
+                                    {
+                                        Flag = true;
+                                        break;
+                                    }
+                                    int FirstBlockLineNumber =
+                                        Queue.Count > 0 ? Queue.Peek().Item1 : Num4;
+                                    if (
+                                        Num3 > 0
+                                        && LastEmittedLineNumber > 0
+                                        && FirstBlockLineNumber > LastEmittedLineNumber + 1
+                                    )
+                                    {
+                                        List.Add("--");
+                                    }
+                                    foreach ((int, string) Item in Queue)
+                                    {
+                                        List.Add(
+                                            FormatSingleLine(
+                                                Item.Item1,
+                                                Item.Item2,
+                                                Text2,
+                                                NewlineMode2,
+                                                IsMatchLine: false
+                                            )
+                                        );
+                                        LastEmittedLineNumber = Item.Item1;
+                                    }
+                                    MatchLineIndexes.Add(List.Count);
                                     List.Add(
-                                        FormatSingleLine(
-                                            Item.Item1,
-                                            Item.Item2,
-                                            Text2,
-                                            NewlineMode2,
-                                            IsMatchLine: false
-                                        )
+                                        FormatSingleLine(Num4, Text3, Text2, NewlineMode2, IsMatchLine: true)
                                     );
-                                    LastEmittedLineNumber = Item.Item1;
+                                    LastEmittedLineNumber = Num4;
+                                    Num3++;
+                                    Num5 = ContextAfterLines;
+                                    Queue.Clear();
                                 }
-                                List.Add(
-                                    FormatSingleLine(Num4, Text3, Text2, NewlineMode2, IsMatchLine: true)
-                                );
-                                LastEmittedLineNumber = Num4;
-                                Num3++;
-                                Num5 = ContextAfterLines;
-                                Queue.Clear();
                             }
                             else if (Num5 > 0)
                             {
@@ -727,11 +992,17 @@ namespace OpenGate.Tools.ReadFile
                         {
                             Path = FullPath,
                             Mode = "Search",
-                            FileSizeBytes = FileInfoObject.Length,
+                            FileSizeBytes = HandleFileSize,
                             Encoding = GetEncodingName(Encoding),
                             ContentFormat = Text2,
                             NewlineMode = NewlineMode,
                             MatchCount = Num3,
+                            NextMatchOffset = (Flag && Num3 > 0 && NextScanByteValue == null)
+                                ? Request.MatchOffset + Num3
+                                : null,
+                            NextScanByte = NextScanByteValue,
+                            SearchSnapshot = CurrentSnapshot,
+                            MatchLineIndexes = MatchLineIndexes,
                             Truncated = Flag,
                             Content = Content,
                         };
@@ -1360,6 +1631,19 @@ namespace OpenGate.Tools.ReadFile
                 {
                     Num2--;
                 }
+                // Never split a CRLF pair: if the cut lands between '\r'
+                // and '\n', back off the lone '\r' so the returned text
+                // ends at a complete line (or at the line's last
+                // character, whose terminator is then excluded whole).
+                if (
+                    Num2 > 0
+                    && Num2 < Result.Content.Length
+                    && Result.Content[Num2 - 1] == '\r'
+                    && Result.Content[Num2] == '\n'
+                )
+                {
+                    Num2--;
+                }
                 if (
                     Result.Mode == "Bytes"
                     && Result.StartByte.HasValue
@@ -1432,25 +1716,236 @@ namespace OpenGate.Tools.ReadFile
                         Result.EndLine = LastReturnedLine;
                     }
                 }
-                else if (
-                    Result.Mode == "Search"
-                    && Result.ContentFormat == "Numbered"
-                    && Result.MatchCount.HasValue
-                )
+                else if (Result.Mode == "Search" && Result.MatchCount.HasValue)
                 {
-                    string Candidate = Result.Content[..Num2];
-                    int CountedMatches = 0;
-                    foreach (string Line in Candidate.Split('\n'))
+                    // Never end a search page mid-line: trim back to the
+                    // last complete line so clients never receive a
+                    // partial match or context fragment, a split
+                    // line-number prefix, or half of a CRLF pair. A
+                    // candidate already ending exactly at a line
+                    // terminator is complete as-is and is not trimmed.
+                    if (
+                        Num2 < Result.Content.Length
+                        && Num2 > 0
+                        && Result.Content[Num2 - 1] != '\n'
+                        && Result.Content[Num2] != '\n'
+                        && Result.Content[Num2] != '\r'
+                    )
                     {
-                        if (Line.StartsWith('>'))
+                        int LastNewline = Result.Content.LastIndexOf('\n', Num2 - 1);
+                        if (LastNewline >= 0)
                         {
-                            CountedMatches++;
+                            Num2 = LastNewline + 1;
                         }
                     }
-                    Result.MatchCount = CountedMatches;
+                    // Recount matches whose complete formatted line
+                    // survived output truncation, for both Plain and
+                    // Numbered formats, so NextMatchOffset never advances
+                    // past a match that was selected but not delivered.
+                    // A candidate that ends exactly at the last character
+                    // of a line (separator excluded) also counts that
+                    // line as complete.
+                    string Candidate = Result.Content[..Num2];
+                    int CompleteLines;
+                    if (Candidate.EndsWith('\n'))
+                    {
+                        CompleteLines = Candidate.Count('\n');
+                    }
+                    else if (
+                        Num2 < Result.Content.Length
+                        && (Result.Content[Num2] == '\n' || Result.Content[Num2] == '\r')
+                    )
+                    {
+                        CompleteLines = Candidate.Count('\n') + 1;
+                    }
+                    else
+                    {
+                        CompleteLines = Candidate.Count('\n');
+                    }
+                    int DeliveredMatches = Result.MatchLineIndexes != null
+                        ? Result.MatchLineIndexes.Count(Index => Index < CompleteLines)
+                        : Candidate.Split('\n').Count(Line => Line.StartsWith('>'));
+                    if (DeliveredMatches == 0)
+                    {
+                        // No complete match line fits within the output
+                        // budget (only context, a fragment, or nothing
+                        // would be returned). Returning that page would
+                        // either split a line or repeat identically
+                        // forever with an unchanged cursor, so fail with
+                        // an actionable error instead: the caller raises
+                        // MaxOutputCharacters and retries with the same
+                        // continuation state, losing and duplicating
+                        // nothing.
+                        int MinimumCharacters = Result.Content.Length;
+                        if (Result.MatchLineIndexes is { Count: > 0 })
+                        {
+                            int TargetLine = Result.MatchLineIndexes[0];
+                            int SeenLines = 0;
+                            for (int Index = 0; Index < Result.Content.Length; Index++)
+                            {
+                                char Current = Result.Content[Index];
+                                if ((Current == '\r' || Current == '\n') && SeenLines == TargetLine)
+                                {
+                                    MinimumCharacters = Index;
+                                    break;
+                                }
+                                if (Current == '\n')
+                                {
+                                    SeenLines++;
+                                }
+                            }
+                        }
+                        throw new InvalidOperationException(
+                            $"MaxOutputCharacters ({Num}) is too small to return a complete line; "
+                            + $"raise MaxOutputCharacters to at least {MinimumCharacters} and retry with the same "
+                            + "MatchOffset, ScanStartByte, and SearchSnapshot."
+                        );
+                    }
+                    Result.MatchCount = DeliveredMatches;
+                    // Always (re)set the cursor from delivered matches
+                    // when output was cut: the search loop may not have
+                    // flagged truncation (EOF reached exactly at the
+                    // match cap), yet selected-but-undelivered matches
+                    // remain whenever content was cut here.
+                    Result.NextMatchOffset = Request.MatchOffset + DeliveredMatches;
                 }
                 Result.Content = Result.Content[..Num2];
                 Result.Truncated = true;
+            }
+        }
+
+        private static string ComputeSnapshotId(
+            FileStream StreamObject,
+            long FileSize,
+            string FullPath,
+            string SearchMode,
+            string SearchQuery,
+            bool CaseSensitive
+        )
+        {
+            // Snapshot identity v2: "{size}:{contentHash}:{pathHash}:{searchHash}"
+            // (16 hex chars per hash). The content hash is over the same
+            // opened handle (bounded by the absolute scan ceiling), so a
+            // same-size rewrite with restored timestamps is still
+            // detected; the path and search fingerprints let validation
+            // distinguish a snapshot belonging to another file or search
+            // from an actual modification of this file.
+            long Position = StreamObject.Position;
+            try
+            {
+                _ = StreamObject.Seek(0L, SeekOrigin.Begin);
+                long Remaining = Math.Min(FileSize, AbsoluteMaxScanBytes);
+                using IncrementalHash Hasher = IncrementalHash.CreateHash(
+                    HashAlgorithmName.SHA256
+                );
+                byte[] Buffer = new byte[81920];
+                while (Remaining > 0)
+                {
+                    int Read = StreamObject.Read(
+                        Buffer,
+                        0,
+                        (int)Math.Min(Buffer.Length, Remaining)
+                    );
+                    if (Read == 0)
+                    {
+                        break;
+                    }
+                    Hasher.AppendData(Buffer, 0, Read);
+                    Remaining -= Read;
+                }
+                string ContentHash = Convert.ToHexString(Hasher.GetCurrentHash())[..16];
+                string PathHash = Convert.ToHexString(
+                    SHA256.HashData(Encoding.UTF8.GetBytes(FullPath))
+                )[..16];
+                string SearchHash = Convert.ToHexString(
+                    SHA256.HashData(
+                        Encoding.UTF8.GetBytes(
+                            $"{SearchMode}\n{(CaseSensitive ? "1" : "0")}\n{SearchQuery}"
+                        )
+                    )
+                )[..16];
+                return $"{FileSize}:{ContentHash}:{PathHash}:{SearchHash}";
+            }
+            finally
+            {
+                _ = StreamObject.Seek(Position, SeekOrigin.Begin);
+            }
+        }
+
+        private static bool IsSnapshotHexPart(string Value, int Length)
+        {
+            return Value.Length == Length && Value.All(Uri.IsHexDigit);
+        }
+
+        private static bool SnapshotPartEquals(string Left, string Right)
+        {
+            return string.Equals(Left, Right, StringComparison.OrdinalIgnoreCase);
+        }
+
+        // Classifies snapshot refusal precisely instead of calling every
+        // mismatch a file change: malformed/corrupted snapshots, a
+        // snapshot belonging to another file, a snapshot from a
+        // different search, and an actual modification of this file are
+        // reported distinctly. Legacy two-part snapshots (size:hash,
+        // issued before path/search fingerprints existed) cannot
+        // distinguish modification from a foreign file and say so.
+        // Every refusal is a hard error: no partial or mixed results.
+        private static void ValidateSearchSnapshot(string? Supplied, string CurrentSnapshot)
+        {
+            if (string.IsNullOrEmpty(Supplied))
+            {
+                return;
+            }
+            const string Restart =
+                "Restart pagination from MatchOffset 0 and ScanStartByte 0 without SearchSnapshot.";
+            string[] SuppliedParts = Supplied.Split(':');
+            string[] CurrentParts = CurrentSnapshot.Split(':');
+            bool Malformed =
+                SuppliedParts.Length is not (2 or 4)
+                || !long.TryParse(SuppliedParts[0], out long SuppliedSize)
+                || SuppliedSize < 0
+                || !IsSnapshotHexPart(SuppliedParts[1], 16)
+                || (
+                    SuppliedParts.Length == 4
+                    && (!IsSnapshotHexPart(SuppliedParts[2], 16) || !IsSnapshotHexPart(SuppliedParts[3], 16))
+                );
+            if (Malformed)
+            {
+                throw new InvalidOperationException(
+                    "SearchSnapshot is malformed or corrupted. " + Restart
+                );
+            }
+            bool SizeMatches = SnapshotPartEquals(SuppliedParts[0], CurrentParts[0]);
+            bool ContentMatches = SnapshotPartEquals(SuppliedParts[1], CurrentParts[1]);
+            if (SuppliedParts.Length == 4)
+            {
+                if (!SnapshotPartEquals(SuppliedParts[2], CurrentParts[2]))
+                {
+                    throw new InvalidOperationException(
+                        "SearchSnapshot belongs to a different file. " + Restart
+                    );
+                }
+                if (!SizeMatches || !ContentMatches)
+                {
+                    throw new InvalidOperationException(
+                        "The file changed since the previous search page. " + Restart
+                    );
+                }
+                if (!SnapshotPartEquals(SuppliedParts[3], CurrentParts[3]))
+                {
+                    throw new InvalidOperationException(
+                        "SearchSnapshot belongs to a different search (the query or matching options changed). "
+                        + Restart
+                    );
+                }
+                return;
+            }
+            if (!SizeMatches || !ContentMatches)
+            {
+                throw new InvalidOperationException(
+                    "The file changed since the previous search page, or this snapshot belongs to another file. "
+                    + Restart
+                );
             }
         }
 
@@ -1519,6 +2014,7 @@ namespace OpenGate.Tools.ReadFile
                 SearchMode = Request.SearchMode,
                 CaseSensitive = Request.CaseSensitive,
                 MaxMatches = Request.MaxMatches,
+                MatchOffset = Request.MatchOffset,
                 ContextBeforeLines = Request.ContextBeforeLines,
                 ContextAfterLines = Request.ContextAfterLines,
                 Encoding = Request.Encoding,

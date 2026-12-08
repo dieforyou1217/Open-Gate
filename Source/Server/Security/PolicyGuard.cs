@@ -82,7 +82,7 @@ namespace OpenGate.Server.Security
             {
                 TargetResolutionFailed = true;
             }
-            List<string> LinkNames = GetLinkNames(FullPath);
+            List<string> LinkNames = GetCompleteLinkPaths(FullPath);
             foreach (string LinkName in LinkNames)
             {
                 // FindFirstFileNameW returns full paths, not bare file names.
@@ -98,14 +98,6 @@ namespace OpenGate.Server.Security
                     }
                 }
             }
-            if (LinkNames.Count > 0 && GetLinkCount(FullPath) > LinkNames.Count)
-            {
-                // Hard links exist that enumeration did not return (for
-                // example in other directories on filesystems where name
-                // enumeration is partial); with sensitive blocking enabled,
-                // an unverifiable file stays blocked.
-                throw Blocked();
-            }
             if (TargetResolutionFailed)
             {
                 // The final target could not be determined; with sensitive
@@ -114,16 +106,41 @@ namespace OpenGate.Server.Security
             }
         }
 
-        private static List<string> GetLinkNames(string FullPath)
+        internal static List<string> GetLinkPaths(string FullPath)
+        {
+            return GetCompleteLinkPaths(FullPath);
+        }
+
+        private static List<string> GetCompleteLinkPaths(string FullPath)
+        {
+            // The alias set is only usable when enumeration demonstrably
+            // found every name: the actual link count must be known and
+            // must equal the enumerated count. Anything else (unsupported
+            // or failed enumeration, unknown count) stays blocked rather
+            // than letting an unexamined alias through.
+            List<string> Names = GetLinkNames(FullPath, out bool EnumerationComplete);
+            int LinkCount = GetLinkCount(FullPath);
+            if (LinkCount <= 0 || !EnumerationComplete || Names.Count != LinkCount)
+            {
+                throw Blocked();
+            }
+            return Names;
+        }
+
+        private static List<string> GetLinkNames(
+            string FullPath,
+            out bool EnumerationComplete
+        )
         {
             List<string> Names = [];
             int BufferSize = 1024;
             while (true)
             {
                 Names.Clear();
+                EnumerationComplete = true;
                 char[] Buffer = new char[BufferSize];
                 uint StringLength = (uint)Buffer.Length;
-                nint Handle = FindFirstFileNameW(FullPath, 0, ref StringLength, Buffer);
+                nint Handle = FindFirstFileNameW(ToExtendedPath(FullPath), 0, ref StringLength, Buffer);
                 if (Handle == new IntPtr(-1))
                 {
                     int Error = Marshal.GetLastWin32Error();
@@ -141,7 +158,10 @@ namespace OpenGate.Server.Security
                         throw Blocked();
                     }
                     // Other errors (not supported on this filesystem, name
-                    // not found): no aliases can exist to enumerate.
+                    // not found): enumeration did not establish the alias
+                    // set, so it is reported incomplete and the caller
+                    // fails closed (see GetCompleteLinkPaths).
+                    EnumerationComplete = false;
                     return Names;
                 }
                 bool Restart = false;
@@ -180,6 +200,7 @@ namespace OpenGate.Server.Security
                         {
                             throw Blocked();
                         }
+                        EnumerationComplete = false;
                         break;
                     }
                 }
@@ -194,10 +215,79 @@ namespace OpenGate.Server.Security
             }
         }
 
+        internal static bool TryGetFileLinkInfo(
+            FileStream Stream,
+            out uint Attributes,
+            out int LinkCount
+        )
+        {
+            Attributes = 0;
+            LinkCount = 0;
+            if (
+                !GetFileInformationByHandle(
+                    Stream.SafeFileHandle.DangerousGetHandle(),
+                    out ByHandleFileInformation Info
+                )
+            )
+            {
+                return false;
+            }
+            Attributes = Info.FileAttributes;
+            LinkCount = (int)Info.NumberOfLinks;
+            return true;
+        }
+
+        internal static bool TryGetHandleMetadata(
+            FileStream Stream,
+            out long SizeBytes,
+            out DateTime CreationUtc,
+            out DateTime LastWriteUtc,
+            out DateTime LastAccessUtc,
+            out bool IsReadOnly
+        )
+        {
+            SizeBytes = 0;
+            CreationUtc = default;
+            LastWriteUtc = default;
+            LastAccessUtc = default;
+            IsReadOnly = false;
+            if (
+                !GetFileInformationByHandle(
+                    Stream.SafeFileHandle.DangerousGetHandle(),
+                    out ByHandleFileInformation Info
+                )
+            )
+            {
+                return false;
+            }
+            SizeBytes = ((long)Info.FileSizeHigh << 32) | Info.FileSizeLow;
+            CreationUtc = DateTime.FromFileTimeUtc(Info.CreationTime);
+            LastAccessUtc = DateTime.FromFileTimeUtc(Info.LastAccessTime);
+            LastWriteUtc = DateTime.FromFileTimeUtc(Info.LastWriteTime);
+            IsReadOnly = (Info.FileAttributes & 0x00000001) != 0;
+            return true;
+        }
+
+        private static string ToExtendedPath(string FullPath)
+        {
+            // Raw Win32 calls in this guard fail on paths beyond the
+            // classic 260-character limit unless the extended-length
+            // prefix is present; .NET APIs add it implicitly, these
+            // LibraryImports do not.
+            if (FullPath.Length <= 260 || FullPath.StartsWith("\\\\?\\", StringComparison.Ordinal)
+                || FullPath.StartsWith("\\\\.\\", StringComparison.Ordinal))
+            {
+                return FullPath;
+            }
+            return FullPath.StartsWith("\\\\", StringComparison.Ordinal)
+                ? "\\\\?\\UNC\\" + FullPath[2..]
+                : "\\\\?\\" + FullPath;
+        }
+
         private static int GetLinkCount(string FullPath)
         {
             nint Handle = CreateFileW(
-                FullPath,
+                ToExtendedPath(FullPath),
                 0x80000000,
                 7,
                 nint.Zero,
@@ -231,7 +321,7 @@ namespace OpenGate.Server.Security
             }
         }
 
-        [StructLayout(LayoutKind.Sequential)]
+        [StructLayout(LayoutKind.Sequential, Pack = 4)]
         private struct ByHandleFileInformation
         {
             public uint FileAttributes;
@@ -241,6 +331,8 @@ namespace OpenGate.Server.Security
             public long LastAccessTime;
 
             public long LastWriteTime;
+
+            public uint VolumeSerialNumber;
 
             public uint FileSizeHigh;
 
