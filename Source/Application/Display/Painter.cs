@@ -3,6 +3,8 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.Marshalling;
+using OpenGate.Activity;
+using OpenGate.Authentication;
 
 [assembly: DisableRuntimeMarshalling]
 
@@ -10,6 +12,10 @@ namespace OpenGate.Display
 {
     internal static partial class Painter
     {
+        // Screen row of the Owner Secret footer line from the most
+        // recent render, so Runner can hit-test Ctrl+clicks on it.
+        internal static int OwnerSecretRow { get; private set; } = -1;
+
         internal static void SetCursorVisible(bool IsVisible)
         {
             try
@@ -69,10 +75,11 @@ namespace OpenGate.Display
 
         internal static bool IsCompactLayout()
         {
-            // The full menu (banner + options + spaced footer) needs ~33
-            // rows. Below that, keep the ASCII banner but compress only the
-            // blank spacer lines so nothing is clipped off the top.
-            return SafeWindowHeight() < 33;
+            // The full menu (banner + options + spaced footer, including
+            // the Owner Secret and Diagnostics lines) needs ~36 rows.
+            // Below that, keep the banner but compress only the blank
+            // spacer lines so nothing is clipped off the top.
+            return SafeWindowHeight() < 36;
         }
 
         private static readonly int BannerWidth = Banner.MainBanner.Replace("\r\n", "\n")
@@ -81,7 +88,12 @@ namespace OpenGate.Display
 
         internal static void WriteDivider()
         {
-            Console.WriteLine(new string('_', BannerWidth));
+            int DividerWidth = Math.Min(BannerWidth, SafeWindowWidth());
+            if (DividerWidth <= 0)
+            {
+                DividerWidth = BannerWidth;
+            }
+            Console.WriteLine(new string('_', DividerWidth));
         }
 
         internal static void WriteBanner()
@@ -105,10 +117,6 @@ namespace OpenGate.Display
                 Console.ForegroundColor = ForegroundColor;
                 Console.WriteLine(Array[I].TrimEnd());
                 Console.ForegroundColor = ForegroundColor2;
-            }
-            if (SafeWindowHeight() >= 27)
-            {
-                Console.WriteLine();
             }
         }
 
@@ -457,6 +465,12 @@ namespace OpenGate.Display
 
         internal static void WriteHint()
         {
+            // In short windows the hint line is the first chrome to give
+            // up its row so the banner art and requested spacings fit.
+            if (SafeWindowHeight() < 32)
+            {
+                return;
+            }
             ConsoleColor ForegroundColor = Console.ForegroundColor;
             Console.ForegroundColor = ConsoleColor.DarkGray;
             Console.Write("Use ");
@@ -472,7 +486,7 @@ namespace OpenGate.Display
             Console.Write("Enter");
             Console.ForegroundColor = ConsoleColor.DarkGray;
             Console.WriteLine(" to select.");
-            if (!IsCompactLayout())
+            if (SafeWindowHeight() >= 34)
             {
                 Console.WriteLine();
             }
@@ -497,6 +511,78 @@ namespace OpenGate.Display
             Console.WriteLine();
             WriteStatusLine("Server Status", ServerStatus);
             WriteStatusLine("Tunnel Status", TunnelStatus);
+            WriteOwnerSecretLine();
+            string? DiagnosticsText = Diagnostics.StatusLine();
+            if (!string.IsNullOrWhiteSpace(DiagnosticsText))
+            {
+                Console.ForegroundColor = ConsoleColor.DarkGray;
+                Console.Write("Diagnostics: ");
+                Console.ForegroundColor = DiagnosticsText.StartsWith("Last failure", StringComparison.Ordinal)
+                    ? ConsoleColor.Yellow
+                    : ConsoleColor.DarkGray;
+                Console.WriteLine(
+                    TruncateFooterLine(
+                        DiagnosticsText,
+                        Math.Max(10, SafeWindowWidth() - "Diagnostics: ".Length)
+                    )
+                );
+                Console.ForegroundColor = ForegroundColor;
+            }
+        }
+
+        private static void WriteOwnerSecretLine()
+        {
+            ConsoleColor ForegroundColor = Console.ForegroundColor;
+            Console.WriteLine();
+            OwnerSecretRow = Console.CursorTop;
+            Console.ForegroundColor = ConsoleColor.DarkGray;
+            Console.Write("Owner Secret: ");
+            string? Secret = Service.OwnerSecretDisplay();
+            if (Secret != null)
+            {
+                Console.ForegroundColor = ConsoleColor.Cyan;
+                Console.WriteLine(Secret);
+            }
+            else
+            {
+                Console.WriteLine(
+                    Service.HasPersistedOwnerSecret
+                        ? "(previous session)"
+                        : "(not set yet)"
+                );
+            }
+            Console.ForegroundColor = ForegroundColor;
+        }
+
+        // Keep footer lines within the console width without splitting
+        // the trailing correlation reference of a diagnostics entry.
+        private static string TruncateFooterLine(string Text, int MaxLength)
+        {
+            if (Text.Length <= MaxLength)
+            {
+                return Text;
+            }
+            const string RefMarker = " (ref ";
+            int RefIndex = Text.LastIndexOf(RefMarker, StringComparison.Ordinal);
+            if (RefIndex > 0)
+            {
+                string Suffix = Text[RefIndex..];
+                int HeadLength = Math.Max(0, MaxLength - Suffix.Length - 1);
+                string Head = Text[..HeadLength];
+                int LastSpace = Head.LastIndexOf(' ');
+                if (LastSpace > 0)
+                {
+                    Head = Head[..LastSpace];
+                }
+                return Head.TrimEnd() + "…" + Suffix;
+            }
+            string PlainHead = Text[..Math.Max(0, MaxLength - 1)];
+            int PlainLastSpace = PlainHead.LastIndexOf(' ');
+            if (PlainLastSpace > 0)
+            {
+                PlainHead = PlainHead[..PlainLastSpace];
+            }
+            return PlainHead.TrimEnd() + "…";
         }
 
         private static void WriteStatusLine(string StatusLabel, Status Part)
@@ -535,13 +621,16 @@ namespace OpenGate.Display
         internal static void WriteCredits()
         {
             ConsoleColor ForegroundColor = Console.ForegroundColor;
-            Console.WriteLine();
+            if (SafeWindowHeight() >= 30)
+            {
+                Console.WriteLine();
+            }
             Console.ForegroundColor = ConsoleColor.DarkGray;
-            Console.Write("Github Repository: ");
+            Console.Write("GitHub Repository: ");
             Console.ForegroundColor = ConsoleColor.Cyan;
-            Console.WriteLine("https://github.com/dieforyou1217/Open-Gate");
+            Console.Write("https://github.com/dieforyou1217/Open-Gate");
             Console.ForegroundColor = ConsoleColor.DarkGray;
-            Console.Write("Guns.lol: ");
+            Console.Write(" | Guns.lol: ");
             Console.ForegroundColor = ConsoleColor.Cyan;
             Console.WriteLine("https://guns.lol/dieforyou1217");
             Console.ForegroundColor = ForegroundColor;

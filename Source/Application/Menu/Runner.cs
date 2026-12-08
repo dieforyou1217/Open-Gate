@@ -1,6 +1,8 @@
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using OpenGate.Activity;
+using OpenGate.Authentication;
 using OpenGate.Display;
 
 namespace OpenGate.Menu
@@ -11,8 +13,122 @@ namespace OpenGate.Menu
 
         private static bool UserScrolledDown;
 
+        private static readonly List<int> OptionRows = [];
+
+        private const ushort KeyEventRecordType = 0x0001;
+
+        private const ushort MouseEventRecordType = 0x0002;
+
+        private const ushort WindowBufferSizeEventType = 0x0004;
+
+        private const uint MouseWheelFlag = 0x0004;
+
+        private const uint MouseDoubleClickFlag = 0x0002;
+
+        private const uint MouseHorizontalWheelFlag = 0x0008;
+
+        private const uint ShiftPressedControlState = 0x0010;
+
+        private const ushort VirtualKeyEscape = 0x1B;
+
+        private const ushort VirtualKeyReturn = 0x0D;
+
+        private const uint LeftControlPressedState = 0x0008;
+
+        private const uint RightControlPressedState = 0x0004;
+
+        private const ushort VirtualKeyTab = 0x09;
+
+        private const ushort VirtualKeyPageUp = 0x21;
+
+        private const ushort VirtualKeyPageDown = 0x22;
+
+        private const ushort VirtualKeyEnd = 0x23;
+
+        private const ushort VirtualKeyHome = 0x24;
+
+        private const ushort VirtualKeyUp = 0x26;
+
+        private const ushort VirtualKeyDown = 0x28;
+
         [GeneratedRegex(@"(?<Key>[A-Za-z][A-Za-z0-9]*)\s*=\s*(?<Value>[^,]+)")]
         private static partial Regex AssignmentPattern();
+
+        [StructLayout(LayoutKind.Explicit, Size = 20)]
+        private struct InputRecord
+        {
+            [FieldOffset(0)]
+            public ushort EventType;
+
+            [FieldOffset(4)]
+            public KeyEventRecord KeyEvent;
+
+            [FieldOffset(4)]
+            public MouseEventRecord MouseEvent;
+        }
+
+        [StructLayout(LayoutKind.Explicit, Size = 16)]
+        private struct KeyEventRecord
+        {
+            [FieldOffset(0)]
+            [MarshalAs(UnmanagedType.Bool)]
+            public bool KeyDown;
+
+            [FieldOffset(4)]
+            public ushort RepeatCount;
+
+            [FieldOffset(6)]
+            public ushort VirtualKeyCode;
+
+            [FieldOffset(8)]
+            public ushort VirtualScanCode;
+
+            [FieldOffset(10)]
+            public ushort UnicodeChar;
+
+            [FieldOffset(12)]
+            public uint ControlKeyState;
+        }
+
+        [StructLayout(LayoutKind.Explicit, Size = 16)]
+        private struct MouseEventRecord
+        {
+            [FieldOffset(0)]
+            public short MouseX;
+
+            [FieldOffset(2)]
+            public short MouseY;
+
+            [FieldOffset(4)]
+            public uint ButtonState;
+
+            [FieldOffset(8)]
+            public uint ControlKeyState;
+
+            [FieldOffset(12)]
+            public uint EventFlags;
+        }
+
+        [LibraryImport("kernel32.dll", SetLastError = true)]
+        private static partial nint GetStdHandle(int StandardHandle);
+
+        [LibraryImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static partial bool PeekConsoleInputW(
+            nint ConsoleInput,
+            ref InputRecord Source,
+            uint Length,
+            out uint NumberOfEventsRead
+        );
+
+        [LibraryImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static partial bool ReadConsoleInputW(
+            nint ConsoleInput,
+            ref InputRecord Source,
+            uint Length,
+            out uint NumberOfEventsRead
+        );
 
         internal static Option ShowMenu(
             string HeaderText,
@@ -56,14 +172,19 @@ namespace OpenGate.Menu
 
         internal static Option ShowInteractiveMenu(
             string HeaderText,
-            Func<IReadOnlyList<Option>> GetOptions,
+            Func<IReadOnlyList<Option>?> GetOptions,
             Func<Option, bool> HandleEnter,
             Status ServerStatus,
             Status TunnelStatus
         )
         {
+            IReadOnlyList<Option>? InitialOptions = GetOptions();
+            if (InitialOptions == null)
+            {
+                return new Option("0", string.Empty);
+            }
             return Run(
-                GetOptions(),
+                InitialOptions,
                 (SelectedIndex, Options) =>
                 {
                     RenderMenu(
@@ -80,7 +201,12 @@ namespace OpenGate.Menu
             );
         }
 
-        internal static void ShowProgress(string Title, Task Operation)
+        internal static void ShowProgress(
+            string Title,
+            Task Operation,
+            Func<string?>? DetailProvider = null,
+            Action? CancelRequested = null
+        )
         {
             // Long-running actions (tunnel start can take seconds) must not
             // leave the user staring at the blank main console buffer after
@@ -90,22 +216,55 @@ namespace OpenGate.Menu
             // Faults surface through the caller's await, not here.
             Painter.EnterFullscreen();
             Painter.SetCursorVisible(IsVisible: false);
+            nint InputHandle = GetStdHandle(-10);
+            bool InputHandleValid =
+                InputHandle != IntPtr.Zero && InputHandle != new IntPtr(-1);
             try
             {
                 Painter.ClearScreen();
                 Painter.WriteStatus(Title, ConsoleColor.Yellow);
-                int SpinnerRow = Math.Min(2, Math.Max(0, Painter.SafeWindowHeight() - 1));
                 long StartedAt = Environment.TickCount64;
                 char[] Spinner = ['|', '/', '-', '\\'];
+                bool CancelRequestedInvoked = false;
                 while (true)
                 {
                     long ElapsedMs = Environment.TickCount64 - StartedAt;
                     char Frame = Spinner[(int)(ElapsedMs / 200 % 4)];
                     string Line = $"{Frame} Elapsed {ElapsedMs / 1000}s";
+                    if (CancelRequested != null)
+                    {
+                        Line += " · Esc to cancel";
+                    }
                     try
                     {
+                        int WindowHeight = Painter.SafeWindowHeight();
+                        int SpinnerRow = Math.Min(
+                            3,
+                            Math.Max(0, WindowHeight - 1)
+                        );
+                        int DetailRow = Math.Min(
+                            1,
+                            Math.Max(0, WindowHeight - 1)
+                        );
+                        int WindowWidth = Painter.SafeWindowWidth();
+                        string DisplayLine = Line;
+                        if (DisplayLine.Length > WindowWidth)
+                        {
+                            DisplayLine = DisplayLine[..WindowWidth];
+                        }
                         Console.SetCursorPosition(0, SpinnerRow);
-                        Console.Write(Line.PadRight(Math.Min(40, Painter.SafeWindowWidth())));
+                        Console.Write(DisplayLine.PadRight(Math.Min(40, WindowWidth)));
+                        string Detail = DetailProvider?.Invoke()?.Trim() ?? string.Empty;
+                        int DetailWidth = Math.Min(WindowWidth, 120);
+                        if (Detail.Length > DetailWidth)
+                        {
+                            Detail =
+                                DetailWidth > 3
+                                    ? "..." + Detail[^(DetailWidth - 3)..]
+                                    : Detail[..DetailWidth];
+                        }
+                        Console.SetCursorPosition(0, DetailRow);
+                        Console.Write(Detail.PadRight(DetailWidth));
                     }
                     catch (Exception Ex) when (Ex is IOException or ArgumentOutOfRangeException)
                     {
@@ -113,11 +272,88 @@ namespace OpenGate.Menu
                         // the caller's await observe the real result.
                         break;
                     }
+                    if (InputHandleValid)
+                    {
+                        // Drain queued input so stale keys/clicks cannot
+                        // activate the next menu; Esc is the one key a busy
+                        // screen acts on (cancel, when the caller allows it).
+                        for (int DrainAttempt = 0; DrainAttempt < 64; DrainAttempt++)
+                        {
+                            InputRecord PendingRecord = default;
+                            uint PendingAvailable = 0;
+                            if (
+                                !PeekConsoleInputW(
+                                    InputHandle,
+                                    ref PendingRecord,
+                                    1,
+                                    out PendingAvailable
+                                )
+                                || PendingAvailable == 0
+                            )
+                            {
+                                break;
+                            }
+                            uint PendingRead = 0;
+                            if (
+                                !ReadConsoleInputW(
+                                    InputHandle,
+                                    ref PendingRecord,
+                                    1,
+                                    out PendingRead
+                                )
+                            )
+                            {
+                                break;
+                            }
+                            if (
+                                CancelRequested != null
+                                && !CancelRequestedInvoked
+                                && PendingRecord.EventType == KeyEventRecordType
+                                && PendingRecord.KeyEvent.KeyDown
+                                && PendingRecord.KeyEvent.VirtualKeyCode
+                                    == VirtualKeyEscape
+                            )
+                            {
+                                CancelRequestedInvoked = true;
+                                CancelRequested();
+                            }
+                        }
+                    }
                     if (Operation.IsCompleted)
                     {
                         break;
                     }
                     Thread.Sleep(100);
+                }
+                if (InputHandleValid)
+                {
+                    // Discard mouse records queued while the busy screen was
+                    // up so stale clicks cannot activate the next menu.
+                    for (int DrainAttempt = 0; DrainAttempt < 64; DrainAttempt++)
+                    {
+                        InputRecord PendingRecord = default;
+                        uint PendingAvailable = 0;
+                        if (
+                            !PeekConsoleInputW(
+                                InputHandle,
+                                ref PendingRecord,
+                                1,
+                                out PendingAvailable
+                            )
+                            || PendingAvailable == 0
+                            || PendingRecord.EventType != MouseEventRecordType
+                        )
+                        {
+                            break;
+                        }
+                        uint PendingRead = 0;
+                        _ = ReadConsoleInputW(
+                            InputHandle,
+                            ref PendingRecord,
+                            1,
+                            out PendingRead
+                        );
+                    }
                 }
             }
             finally
@@ -131,7 +367,7 @@ namespace OpenGate.Menu
             IReadOnlyList<Option> MenuOptions,
             Action<int, IReadOnlyList<Option>> Render,
             Func<Option, bool>? EnterHandler = null,
-            Func<IReadOnlyList<Option>>? OptionsProvider = null
+            Func<IReadOnlyList<Option>?>? OptionsProvider = null
         )
         {
             if (MenuOptions.Count == 0)
@@ -142,30 +378,108 @@ namespace OpenGate.Menu
             int Num = 0;
             Painter.SetCursorVisible(IsVisible: false);
             Painter.EnterFullscreen();
+            nint InputHandle = GetStdHandle(-10);
+            bool InputHandleValid =
+                InputHandle != IntPtr.Zero && InputHandle != new IntPtr(-1);
             try
             {
                 Render(Num, CurrentOptions);
                 int LastWidth = Painter.SafeWindowWidth();
                 int LastHeight = Painter.SafeWindowHeight();
+                long LastOptionsRefreshTick = Environment.TickCount64;
+                bool ActivateSelected(out Option? ActivatedOption)
+                {
+                    ActivatedOption = null;
+                    if (EnterHandler == null)
+                    {
+                        return true;
+                    }
+                    Option SelectedOption = CurrentOptions[Num];
+                    if (!EnterHandler(SelectedOption))
+                    {
+                        ActivatedOption = SelectedOption;
+                        return true;
+                    }
+                    if (OptionsProvider != null)
+                    {
+                        IReadOnlyList<Option>? RefreshedOptions = OptionsProvider();
+                        if (RefreshedOptions == null)
+                        {
+                            ActivatedOption = CurrentOptions[Num];
+                            return true;
+                        }
+                        CurrentOptions = RefreshedOptions;
+                        if (Num >= CurrentOptions.Count)
+                        {
+                            Num = CurrentOptions.Count - 1;
+                        }
+                    }
+                    Render(Num, CurrentOptions);
+                    return false;
+                }
+
+                bool TryHandleMouse(MouseEventRecord Mouse, out Option? ActivatedOption)
+                {
+                    ActivatedOption = null;
+                    if ((Mouse.EventFlags & MouseWheelFlag) != 0)
+                    {
+                        // Mouse scrolling never moves the selection.
+                        return false;
+                    }
+                    if ((Mouse.EventFlags & MouseDoubleClickFlag) != 0)
+                    {
+                        return false;
+                    }
+                    if (
+                        (Mouse.EventFlags & MouseHorizontalWheelFlag) != 0
+                        || (Mouse.ButtonState & 1) == 0
+                    )
+                    {
+                        return false;
+                    }
+                    bool ControlPressed =
+                        (
+                            Mouse.ControlKeyState
+                            & (LeftControlPressedState | RightControlPressedState)
+                        ) != 0;
+                    if (
+                        ControlPressed
+                        && Painter.OwnerSecretRow >= 0
+                        && Mouse.MouseY == Painter.OwnerSecretRow
+                    )
+                    {
+                        // Ctrl+click on the Owner Secret footer line copies
+                        // it, like clicking a link: no console text
+                        // selection in the fullscreen buffer is needed.
+                        string? Secret = Service.OwnerSecretDisplay();
+                        if (Secret != null && Clipboard.TryCopy(Secret))
+                        {
+                            App.Info("Owner secret copied to clipboard.");
+                        }
+                        Render(Num, CurrentOptions);
+                        return false;
+                    }
+                    int ClickedIndex = OptionRows.IndexOf(Mouse.MouseY);
+                    if (ClickedIndex < 0)
+                    {
+                        return false;
+                    }
+                    Num = ClickedIndex;
+                    return ActivateSelected(out ActivatedOption);
+                }
+
                 while (true)
                 {
-                    bool HasKey;
-                    try
-                    {
-                        HasKey = Console.KeyAvailable;
-                    }
-                    catch (InvalidOperationException)
-                    {
-                        return CurrentOptions[CurrentOptions.Count - 1];
-                    }
-                    catch (IOException)
-                    {
-                        return CurrentOptions[CurrentOptions.Count - 1];
-                    }
-                    if (!HasKey)
+                    InputRecord Record = default;
+                    uint RecordsAvailable = 0;
+                    bool HasRecord =
+                        InputHandleValid
+                        && PeekConsoleInputW(InputHandle, ref Record, 1, out RecordsAvailable)
+                        && RecordsAvailable > 0;
+                    if (!HasRecord)
                     {
                         // Poll the terminal size so a resize re-renders
-                        // immediately (Console.ReadKey would block through it).
+                        // immediately; input records are read below.
                         int Width = Painter.SafeWindowWidth();
                         int Height = Painter.SafeWindowHeight();
                         if (Width != LastWidth || Height != LastHeight)
@@ -174,7 +488,12 @@ namespace OpenGate.Menu
                             LastHeight = Height;
                             if (OptionsProvider != null)
                             {
-                                CurrentOptions = OptionsProvider();
+                                IReadOnlyList<Option>? ResizedOptions = OptionsProvider();
+                                if (ResizedOptions == null)
+                                {
+                                    return CurrentOptions[Num];
+                                }
+                                CurrentOptions = ResizedOptions;
                                 if (Num >= CurrentOptions.Count)
                                 {
                                     Num = CurrentOptions.Count - 1;
@@ -182,57 +501,136 @@ namespace OpenGate.Menu
                             }
                             Render(Num, CurrentOptions);
                         }
+                        if (
+                            OptionsProvider != null
+                            && Environment.TickCount64 - LastOptionsRefreshTick >= 1000
+                        )
+                        {
+                            LastOptionsRefreshTick = Environment.TickCount64;
+                            IReadOnlyList<Option>? RefreshedOptions = OptionsProvider();
+                            if (RefreshedOptions == null)
+                            {
+                                return CurrentOptions[Num];
+                            }
+                            bool OptionsChanged =
+                                RefreshedOptions.Count != CurrentOptions.Count;
+                            for (
+                                int OptionIndex = 0;
+                                !OptionsChanged && OptionIndex < RefreshedOptions.Count;
+                                OptionIndex++
+                            )
+                            {
+                                if (!RefreshedOptions[OptionIndex].Equals(CurrentOptions[OptionIndex]))
+                                {
+                                    OptionsChanged = true;
+                                }
+                            }
+                            if (OptionsChanged)
+                            {
+                                CurrentOptions = RefreshedOptions;
+                                if (Num >= CurrentOptions.Count)
+                                {
+                                    Num = CurrentOptions.Count - 1;
+                                }
+                                Render(Num, CurrentOptions);
+                            }
+                        }
                         Thread.Sleep(50);
                         continue;
                     }
-                    ConsoleKeyInfo ConsoleKeyInfo;
-                    try
-                    {
-                        ConsoleKeyInfo = Console.ReadKey(intercept: true);
-                    }
-                    catch (InvalidOperationException)
-                    {
-                        return CurrentOptions[CurrentOptions.Count - 1];
-                    }
-                    catch (IOException)
+                    uint RecordsRead = 0;
+                    if (
+                        !ReadConsoleInputW(InputHandle, ref Record, 1, out RecordsRead)
+                        || RecordsRead == 0
+                    )
                     {
                         return CurrentOptions[CurrentOptions.Count - 1];
                     }
-                    if (ConsoleKeyInfo.Key == ConsoleKey.UpArrow)
+                    if (Record.EventType == WindowBufferSizeEventType)
                     {
-                        Num = (Num - 1 + CurrentOptions.Count) % CurrentOptions.Count;
-                        Render(Num, CurrentOptions);
-                    }
-                    else if (ConsoleKeyInfo.Key == ConsoleKey.DownArrow)
-                    {
-                        Num = (Num + 1) % CurrentOptions.Count;
-                        Render(Num, CurrentOptions);
-                    }
-                    else if (ConsoleKeyInfo.Key == ConsoleKey.Enter)
-                    {
-                        if (EnterHandler == null)
-                        {
-                            break;
-                        }
-                        Option SelectedOption = CurrentOptions[Num];
-                        if (!EnterHandler(SelectedOption))
-                        {
-                            return SelectedOption;
-                        }
+                        LastWidth = Painter.SafeWindowWidth();
+                        LastHeight = Painter.SafeWindowHeight();
                         if (OptionsProvider != null)
                         {
-                            CurrentOptions = OptionsProvider();
+                            IReadOnlyList<Option>? ResizedOptions = OptionsProvider();
+                            if (ResizedOptions == null)
+                            {
+                                return CurrentOptions[Num];
+                            }
+                            CurrentOptions = ResizedOptions;
                             if (Num >= CurrentOptions.Count)
                             {
                                 Num = CurrentOptions.Count - 1;
                             }
                         }
                         Render(Num, CurrentOptions);
+                        continue;
                     }
-                    // All other input (including mouse reports) is ignored:
+                    if (Record.EventType == MouseEventRecordType)
+                    {
+                        if (TryHandleMouse(Record.MouseEvent, out Option? MouseActivatedOption))
+                        {
+                            return MouseActivatedOption ?? CurrentOptions[Num];
+                        }
+                        continue;
+                    }
+                    if (Record.EventType != KeyEventRecordType || !Record.KeyEvent.KeyDown)
+                    {
+                        continue;
+                    }
+                    ushort VirtualKeyCode = Record.KeyEvent.VirtualKeyCode;
+                    bool ShiftPressed =
+                        (Record.KeyEvent.ControlKeyState & ShiftPressedControlState) != 0;
+                    if (VirtualKeyCode == VirtualKeyUp)
+                    {
+                        Num = (Num - 1 + CurrentOptions.Count) % CurrentOptions.Count;
+                        Render(Num, CurrentOptions);
+                    }
+                    else if (VirtualKeyCode == VirtualKeyDown)
+                    {
+                        Num = (Num + 1) % CurrentOptions.Count;
+                        Render(Num, CurrentOptions);
+                    }
+                    else if (VirtualKeyCode == VirtualKeyTab && ShiftPressed)
+                    {
+                        Num = (Num - 1 + CurrentOptions.Count) % CurrentOptions.Count;
+                        Render(Num, CurrentOptions);
+                    }
+                    else if (VirtualKeyCode == VirtualKeyTab)
+                    {
+                        Num = (Num + 1) % CurrentOptions.Count;
+                        Render(Num, CurrentOptions);
+                    }
+                    else if (VirtualKeyCode == VirtualKeyHome)
+                    {
+                        Num = 0;
+                        Render(Num, CurrentOptions);
+                    }
+                    else if (VirtualKeyCode == VirtualKeyEnd)
+                    {
+                        Num = CurrentOptions.Count - 1;
+                        Render(Num, CurrentOptions);
+                    }
+                    else if (VirtualKeyCode == VirtualKeyPageDown)
+                    {
+                        Num = Math.Min(CurrentOptions.Count - 1, Num + 10);
+                        Render(Num, CurrentOptions);
+                    }
+                    else if (VirtualKeyCode == VirtualKeyPageUp)
+                    {
+                        Num = Math.Max(0, Num - 10);
+                        Render(Num, CurrentOptions);
+                    }
+                    else if (VirtualKeyCode == VirtualKeyReturn)
+                    {
+                        if (ActivateSelected(out Option? ActivatedOption))
+                        {
+                            return ActivatedOption ?? CurrentOptions[Num];
+                        }
+                    }
+                    // All other input (including key releases) is ignored:
                     // it never moves the selection and never re-renders.
                 }
-                return CurrentOptions[Num];
             }
             finally
             {
@@ -263,6 +661,13 @@ namespace OpenGate.Menu
             {
                 Painter.WriteStatus(HeaderText, ConsoleColor.DarkGray);
             }
+            if (ShowBanner)
+            {
+                // Breathing room between the banner and the first option
+                // at every window height (replaces the banner's own
+                // trailing blank, so tall windows are unchanged).
+                Console.WriteLine();
+            }
             WriteOptions(MenuOptions, SelectedIndex);
             WriteFooter(ServerStatus, TunnelStatus);
             EndRender();
@@ -289,7 +694,11 @@ namespace OpenGate.Menu
             {
                 Console.WriteLine(DetailLine);
             }
-            int FooterLines = Painter.IsCompactLayout() ? 10 : 11;
+            // Footer rows: hint (0-2) + version/blank (2) + server/tunnel
+            // (2) + owner blank+line (2) + diagnostics (0-1) + credits
+            // blank+line (2), tiered by the same height gates as Painter.
+            int WindowHeight = Painter.SafeWindowHeight();
+            int FooterLines = WindowHeight < 32 ? 9 : WindowHeight < 34 ? 10 : 11;
             int FixedLines =
                 1
                 + (ScreenNotice.BlankAfterTitle ? 1 : 0)
@@ -370,6 +779,7 @@ namespace OpenGate.Menu
 
         private static void WriteOptions(IReadOnlyList<Option> MenuOptions, int SelectedIndex)
         {
+            OptionRows.Clear();
             for (int I = 0; I < MenuOptions.Count; I++)
             {
                 Option Option = MenuOptions[I];
@@ -377,6 +787,7 @@ namespace OpenGate.Menu
                 string Value = Flag ? ">" : " ";
                 string Value2 = $"{Value} [{Option.OptionKey}]: {Option.OptionLabel}";
                 ConsoleColor BaseColor = Flag ? ConsoleColor.DarkYellow : Console.ForegroundColor;
+                OptionRows.Add(Console.CursorTop);
                 WriteOptionText(Value2, BaseColor);
                 Console.WriteLine();
                 bool IsBeforeBack =
@@ -386,8 +797,16 @@ namespace OpenGate.Menu
                         "Back",
                         StringComparison.Ordinal
                     );
+                bool IsBeforeReturn =
+                    I + 1 < MenuOptions.Count
+                    && string.Equals(
+                        MenuOptions[I + 1].OptionLabel,
+                        "Return to Menu",
+                        StringComparison.Ordinal
+                    );
                 if (
                     IsBeforeBack
+                    || IsBeforeReturn
                     || (Painter.SafeWindowHeight() >= 30 && IsGroupSeparator(MenuOptions.Count, Option))
                 )
                 {
@@ -438,8 +857,8 @@ namespace OpenGate.Menu
             // Main menu: blanks after Disconnect Server, Disconnect Tunnel, and
             // Configure Tools, keeping each group together and separated.
             // Permissions tools menu: blank after the tool list, before navigation.
-            return (MenuCount == 7 && (Option.OptionKey == "2" || Option.OptionKey == "4" || Option.OptionKey == "6"))
-                || Option.OptionLabel == "Read-File";
+            return MenuCount == 7
+                && (Option.OptionKey == "2" || Option.OptionKey == "4" || Option.OptionKey == "6");
         }
 
         private static void WriteFooter(Status ServerStatus, Status TunnelStatus)

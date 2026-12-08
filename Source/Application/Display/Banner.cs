@@ -8,7 +8,7 @@ namespace OpenGate.Display
 | |_| |  __/| |___| |\  |_____| |_| |/ ___ \| | | |___ 
  \___/|_|   |_____|_| \_|      \____/_/   \_\_| |_____|
 
-| One gateway, every intelligence.
+ One gateway, every intelligence.
 _______________________________________________________";
     }
 }
