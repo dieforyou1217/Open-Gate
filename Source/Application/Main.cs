@@ -332,51 +332,57 @@ namespace OpenGate
             }
             static void ToggleEditFilePermission(ServerSettings Settings, string OptionKey)
             {
+                // Keys follow the length-ordered screen: line/byte edits
+                // (16 chars), insert/delete/range/regex/patch (17),
+                // replace file/text (18), network paths (19),
+                // append/prepend (20), block sensitive (21),
+                // multi-operation (22), hidden/system (25), follow
+                // links (29).
                 switch (OptionKey)
                 {
                     case "1":
-                        Settings.EditFile.AllowReplaceFile = !Settings.EditFile.AllowReplaceFile;
+                        Settings.EditFile.AllowLineEdits = !Settings.EditFile.AllowLineEdits;
                         break;
                     case "2":
-                        Settings.EditFile.AllowReplaceText =
-                            !Settings.EditFile.AllowReplaceText;
+                        Settings.EditFile.AllowByteEdits = !Settings.EditFile.AllowByteEdits;
                         break;
                     case "3":
                         Settings.EditFile.AllowInsertText = !Settings.EditFile.AllowInsertText;
                         break;
                     case "4":
-                        Settings.EditFile.AllowAppendPrepend =
-                            !Settings.EditFile.AllowAppendPrepend;
-                        break;
-                    case "5":
                         Settings.EditFile.AllowDeleteText = !Settings.EditFile.AllowDeleteText;
                         break;
-                    case "6":
-                        Settings.EditFile.AllowLineEdits = !Settings.EditFile.AllowLineEdits;
-                        break;
-                    case "7":
+                    case "5":
                         Settings.EditFile.AllowRangeEdits = !Settings.EditFile.AllowRangeEdits;
                         break;
-                    case "8":
+                    case "6":
                         Settings.EditFile.AllowRegexEdits = !Settings.EditFile.AllowRegexEdits;
                         break;
-                    case "9":
+                    case "7":
                         Settings.EditFile.AllowPatchEdits = !Settings.EditFile.AllowPatchEdits;
                         break;
+                    case "8":
+                        Settings.EditFile.AllowReplaceFile = !Settings.EditFile.AllowReplaceFile;
+                        break;
+                    case "9":
+                        Settings.EditFile.AllowReplaceText =
+                            !Settings.EditFile.AllowReplaceText;
+                        break;
                     case "10":
-                        Settings.EditFile.AllowMultiOperation =
-                            !Settings.EditFile.AllowMultiOperation;
-                        break;
-                    case "11":
-                        Settings.EditFile.AllowByteEdits = !Settings.EditFile.AllowByteEdits;
-                        break;
-                    case "12":
                         Settings.EditFile.AllowNetworkPaths =
                             !Settings.EditFile.AllowNetworkPaths;
                         break;
-                    case "13":
+                    case "11":
+                        Settings.EditFile.AllowAppendPrepend =
+                            !Settings.EditFile.AllowAppendPrepend;
+                        break;
+                    case "12":
                         Settings.EditFile.BlockSensitiveFiles =
                             !Settings.EditFile.BlockSensitiveFiles;
+                        break;
+                    case "13":
+                        Settings.EditFile.AllowMultiOperation =
+                            !Settings.EditFile.AllowMultiOperation;
                         break;
                     case "14":
                         Settings.EditFile.AllowHiddenOrSystemFiles =
@@ -1730,11 +1736,11 @@ namespace OpenGate
                             {
                                 new Option(
                                     "1",
-                                    $"Allow replace file [{FormatOnOff(Permissions.AllowReplaceFile)}]"
+                                    $"Allow line edits [{FormatOnOff(Permissions.AllowLineEdits)}]"
                                 ),
                                 new Option(
                                     "2",
-                                    $"Allow replace text [{FormatOnOff(Permissions.AllowReplaceText)}]"
+                                    $"Allow byte edits [{FormatOnOff(Permissions.AllowByteEdits)}]"
                                 ),
                                 new Option(
                                     "3",
@@ -1742,43 +1748,43 @@ namespace OpenGate
                                 ),
                                 new Option(
                                     "4",
-                                    $"Allow append/prepend [{FormatOnOff(Permissions.AllowAppendPrepend)}]"
-                                ),
-                                new Option(
-                                    "5",
                                     $"Allow delete text [{FormatOnOff(Permissions.AllowDeleteText)}]"
                                 ),
                                 new Option(
-                                    "6",
-                                    $"Allow line edits [{FormatOnOff(Permissions.AllowLineEdits)}]"
-                                ),
-                                new Option(
-                                    "7",
+                                    "5",
                                     $"Allow range edits [{FormatOnOff(Permissions.AllowRangeEdits)}]"
                                 ),
                                 new Option(
-                                    "8",
+                                    "6",
                                     $"Allow regex edits [{FormatOnOff(Permissions.AllowRegexEdits)}]"
                                 ),
                                 new Option(
-                                    "9",
+                                    "7",
                                     $"Allow patch edits [{FormatOnOff(Permissions.AllowPatchEdits)}]"
                                 ),
                                 new Option(
+                                    "8",
+                                    $"Allow replace file [{FormatOnOff(Permissions.AllowReplaceFile)}]"
+                                ),
+                                new Option(
+                                    "9",
+                                    $"Allow replace text [{FormatOnOff(Permissions.AllowReplaceText)}]"
+                                ),
+                                new Option(
                                     "10",
-                                    $"Allow multi-operation [{FormatOnOff(Permissions.AllowMultiOperation)}]"
-                                ),
-                                new Option(
-                                    "11",
-                                    $"Allow byte edits [{FormatOnOff(Permissions.AllowByteEdits)}]"
-                                ),
-                                new Option(
-                                    "12",
                                     $"Allow network paths [{FormatOnOff(Permissions.AllowNetworkPaths)}]"
                                 ),
                                 new Option(
-                                    "13",
+                                    "11",
+                                    $"Allow append/prepend [{FormatOnOff(Permissions.AllowAppendPrepend)}]"
+                                ),
+                                new Option(
+                                    "12",
                                     $"Block sensitive files [{FormatOnOff(Permissions.BlockSensitiveFiles)}]"
+                                ),
+                                new Option(
+                                    "13",
+                                    $"Allow multi-operation [{FormatOnOff(Permissions.AllowMultiOperation)}]"
                                 ),
                                 new Option(
                                     "14",
