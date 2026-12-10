@@ -425,7 +425,15 @@ namespace OpenGate.Authentication
                         + HtmlEncodeText(
                             string.IsNullOrWhiteSpace(Context.Request.Query["scope"].ToString())
                                 ? ReadScope
-                                : Context.Request.Query["scope"].ToString()
+                                : string.Join(
+                                    ", ",
+                                    Context.Request.Query["scope"]
+                                        .ToString()
+                                        .Split(
+                                            ' ',
+                                            StringSplitOptions.RemoveEmptyEntries
+                                        )
+                                )
                         )
                         + "</strong></p>"
                         + "<p>Enter the Open-Gate owner secret shown in the Open-Gate menu footer below Tunnel Status "

@@ -582,6 +582,14 @@ namespace OpenGate.Authentication
                     ? Stored.Split(' ', StringSplitOptions.RemoveEmptyEntries)
                     : [ReadScope, OpenIDScope];
             }
+            // Read/openid were always grantable by owner approval on
+            // the consent screen (which displays the requested scope);
+            // registrations that omitted an explicit scope historically
+            // stored only the mcp:read default, so rejecting openid
+            // here breaks reconnecting clients. mcp:write is NOT in
+            // this base set: it still requires the stored registration
+            // scope to contain it.
+            Allowed = Allowed.Union([ReadScope, OpenIDScope]).ToArray();
             return Requested.All(Scope => Allowed.Contains(Scope));
         }
 
