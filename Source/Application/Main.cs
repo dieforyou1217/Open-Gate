@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text.Json;
@@ -88,7 +89,9 @@ namespace OpenGate
             int TunnelRefreshInFlight = 0;
             bool TunnelStartInProgress = false;
             DateTime? ServerStartedAtUTC = null;
-            string ServerURL = "http://127.0.0.1:" + ServerSettings.DefaultPort;
+            string ServerURL =
+                "http://127.0.0.1:"
+                + ServerSettings.DefaultPort.ToString(CultureInfo.InvariantCulture);
             string ServerEndpoint = Service.McpPath;
             const string ReadFileToolName = "Read-File";
             Status ServerStatus = Status.Disconnected;
@@ -101,15 +104,32 @@ namespace OpenGate
                 App.Warning("Ctrl+C received. Shutting down.");
                 try
                 {
-                    if (Tunnel != null)
+                    if (TunnelStartInProgress)
+                    {
+                        // A start may be in flight while Tunnel still
+                        // references a stale (dead) tunnel from a
+                        // previous run; stopping the tracked active
+                        // process covers fresh starts and restarts.
+                        App.Info("Stopping in-progress tunnel start during shutdown.");
+                        _ = Task
+                            .WhenAny(
+                                OpenGate.Tunnel.Host.StopActiveTunnelAsync(),
+                                Task.Delay(TimeSpan.FromSeconds(5L))
+                            )
+                            .GetAwaiter()
+                            .GetResult();
+                    }
+                    else if (Tunnel != null)
                     {
                         App.Info("Stopping tunnel during shutdown.");
-                        Tunnel.StopAsync().GetAwaiter().GetResult();
+                        _ = Task
+                            .WhenAny(
+                                Tunnel.StopAsync(),
+                                Task.Delay(TimeSpan.FromSeconds(5L))
+                            )
+                            .GetAwaiter()
+                            .GetResult();
                         Tunnel = null;
-                    }
-                    else if (TunnelStartInProgress)
-                    {
-                        OpenGate.Tunnel.Host.StopActiveTunnelAsync().GetAwaiter().GetResult();
                     }
                 }
                 catch (Exception) { }
@@ -119,7 +139,13 @@ namespace OpenGate
                     {
                         App.Info($"Stopping server during shutdown. PID={Environment.ProcessId}");
                         ServerHost.StopAsync(TimeSpan.FromSeconds(1L)).GetAwaiter().GetResult();
-                        ServerHost.DisposeAsync().AsTask().GetAwaiter().GetResult();
+                        _ = Task
+                            .WhenAny(
+                                ServerHost.DisposeAsync().AsTask(),
+                                Task.Delay(TimeSpan.FromSeconds(2L))
+                            )
+                            .GetAwaiter()
+                            .GetResult();
                     }
                 }
                 catch (Exception) { }
@@ -127,6 +153,7 @@ namespace OpenGate
                 {
                     Console.ResetColor();
                     Console.Clear();
+                    Painter.ExitFullscreen();
                     Painter.SetCursorVisible(IsVisible: true);
                 }
                 catch (Exception) { }
@@ -397,12 +424,6 @@ namespace OpenGate
                     .OptionKey;
                 return FailedSelectedKey == "2" ? "3" : "2";
             }
-            static bool IsLoopbackHostName(string HostName)
-            {
-                return string.Equals(HostName, "127.0.0.1", StringComparison.OrdinalIgnoreCase)
-                    || string.Equals(HostName, "localhost", StringComparison.OrdinalIgnoreCase)
-                    || string.Equals(HostName, "::1", StringComparison.OrdinalIgnoreCase);
-            }
             static bool IsAllowedMCPRequest(HttpContext Context)
             {
                 string RequestHost = Context.Request.Host.Host.Trim('[', ']');
@@ -412,8 +433,26 @@ namespace OpenGate
                     return Origin.Length == 0;
                 }
 
-                bool IsLoopbackHost = IsLoopbackHostName(RequestHost);
-                bool IsTunnelHost = RequestHost.EndsWith(".ts.net", StringComparison.OrdinalIgnoreCase);
+                bool IsLoopbackHost = Service.IsTrustedLoopbackRequest(Context, RequestHost);
+                // Tunnel hosts are pinned by exact hostname: any
+                // *.ts.net suffix would equally accept another
+                // Tailscale user's subdomain as this node's Funnel
+                // origin. The pinned name is resolved (and cached) by
+                // the Tunnel host helper; loopback requests never
+                // trigger resolution.
+                bool IsTunnelHost = false;
+                if (!IsLoopbackHost)
+                {
+                    string? PinnedFunnelHostName =
+                        OpenGate.Tunnel.Host.ResolvePinnedFunnelHostName();
+                    IsTunnelHost =
+                        PinnedFunnelHostName != null
+                        && string.Equals(
+                            RequestHost,
+                            PinnedFunnelHostName,
+                            StringComparison.OrdinalIgnoreCase
+                        );
+                }
                 if (!IsLoopbackHost && !IsTunnelHost)
                 {
                     return false;
@@ -519,11 +558,13 @@ namespace OpenGate
                         if (Tunnel != null)
                         {
                             App.Info("Stopping tunnel because the server is disconnecting.");
+                            bool TunnelStopped = false;
                             try
                             {
                                 Task TunnelStopTask = Tunnel.StopAsync();
                                 Runner.ShowProgress("Stopping tunnel...", TunnelStopTask);
                                 await TunnelStopTask;
+                                TunnelStopped = true;
                             }
                             catch (Exception Ex3)
                             {
@@ -532,7 +573,14 @@ namespace OpenGate
                                         + Ex3.Message
                                 );
                             }
-                            Tunnel = null;
+                            // Only drop the reference after a successful
+                            // stop; keeping it lets Exit / Disconnect
+                            // Tunnel retry instead of orphaning a
+                            // possibly still-live Funnel process.
+                            if (TunnelStopped)
+                            {
+                                Tunnel = null;
+                            }
                         }
                         try
                         {
@@ -603,7 +651,14 @@ namespace OpenGate
                 {
                     if (Tunnel != null)
                     {
-                        await Tunnel.StopAsync();
+                        try
+                        {
+                            await Tunnel.StopAsync();
+                        }
+                        catch (Exception Ex3)
+                        {
+                            App.Error("Failed to stop tunnel: " + Ex3.Message);
+                        }
                         Tunnel = null;
                     }
                     UpdateStatus();
@@ -696,7 +751,10 @@ namespace OpenGate
             }
             static string FormatDuration(TimeSpan Duration)
             {
-                return $"{(int)Duration.TotalHours:00}:{Duration.Minutes:00}:{Duration.Seconds:00}";
+                TimeSpan Clamped = Duration < TimeSpan.Zero ? TimeSpan.Zero : Duration;
+                return FormattableString.Invariant(
+                    $"{(int)Clamped.TotalHours:00}:{Clamped.Minutes:00}:{Clamped.Seconds:00}"
+                );
             }
             async Task StartServer()
             {
@@ -747,11 +805,41 @@ namespace OpenGate
                         }
                         ServerURL =
                             "http://127.0.0.1:"
-                            + (LoadResult.Settings?.Port ?? ServerSettings.DefaultPort);
+                            + (
+                                LoadResult.Settings?.Port ?? ServerSettings.DefaultPort
+                            ).ToString(CultureInfo.InvariantCulture);
                         WebApplicationBuilder WebApplicationBuilder = WebApplication.CreateBuilder(
                             new WebApplicationOptions { ContentRootPath = AppContext.BaseDirectory }
                         );
                         _ = WebApplicationBuilder.WebHost.UseUrls(ServerURL);
+                        // Host-header trust boundary: this server is
+                        // only ever addressed as loopback or via this
+                        // node's exact Tailscale Funnel hostname.
+                        // Restricting accepted hosts here (HostFiltering)
+                        // keeps forged Host headers from reaching
+                        // handlers; discovery URL construction and the
+                        // MCP host check additionally pin by exact name
+                        // instead of trusting any *.ts.net suffix. When
+                        // the Funnel name cannot be resolved (Tailscale
+                        // unavailable), only loopback hosts are accepted
+                        // until the server is restarted.
+                        string AllowedHostsValue = "127.0.0.1;localhost;[::1]";
+                        string? PinnedFunnelHostName =
+                            OpenGate.Tunnel.Host.ResolvePinnedFunnelHostName();
+                        if (PinnedFunnelHostName != null)
+                        {
+                            AllowedHostsValue += ";" + PinnedFunnelHostName;
+                        }
+                        else
+                        {
+                            App.Warning(
+                                "Tailscale Funnel hostname could not be resolved; only loopback hosts are accepted until the server is restarted after Tailscale is running."
+                            );
+                        }
+                        _ = WebApplicationBuilder.WebHost.UseSetting(
+                            "AllowedHosts",
+                            AllowedHostsValue
+                        );
                         _ = WebApplicationBuilder.Logging.ClearProviders();
                         _ = WebApplicationBuilder.Logging.AddProvider(new Logger());
                         IMcpServerBuilder McpBuilder = WebApplicationBuilder
@@ -842,14 +930,17 @@ namespace OpenGate
                                     '[',
                                     ']'
                                 );
-                                if (!IsLoopbackHostName(RequestHostName))
+                                if (!Service.IsTrustedLoopbackRequest(Context, RequestHostName))
                                 {
                                     // Remote (tunnel) callers must present a
-                                    // valid OAuth bearer token; loopback is
-                                    // the same-machine trust boundary and
-                                    // remains unauthenticated. The 401
-                                    // challenge points at the protected-
-                                    // resource metadata for discovery.
+                                    // valid OAuth bearer token; trusted
+                                    // loopback (direct same-machine
+                                    // connection, loopback Host, and no
+                                    // forwarding headers — Funnel traffic
+                                    // always carries X-Forwarded-* and can
+                                    // spoof any Host) remains unauthenticated.
+                                    // The 401 challenge points at the
+                                    // protected-resource metadata for discovery.
                                     string? AuthorizationHeader =
                                         Context.Request.Headers.Authorization.ToString();
                                     string? BearerToken =
@@ -867,12 +958,20 @@ namespace OpenGate
                                     )
                                     {
                                         bool TokenSupplied = !string.IsNullOrEmpty(BearerToken);
-                                        Diagnostics.RecordFailure(
-                                            "Authentication",
-                                            TokenSupplied
-                                                ? "Remote request with an invalid access token rejected (401)."
-                                                : "Remote request without an access token rejected (401)."
-                                        );
+                                        // A tokenless remote request is the
+                                        // normal OAuth discovery entry point
+                                        // (clients probe, receive the 401
+                                        // challenge, then authenticate), so
+                                        // it is not surfaced as a footer
+                                        // failure. Only a presented-but-invalid
+                                        // token is an actionable failure.
+                                        if (TokenSupplied)
+                                        {
+                                            Diagnostics.RecordFailure(
+                                                "Authentication",
+                                                "Remote request with an invalid access token rejected (401)."
+                                            );
+                                        }
                                         Context.Response.Headers.WWWAuthenticate =
                                             "Bearer resource_metadata=\"https://"
                                             + Context.Request.Host.Value
@@ -933,11 +1032,17 @@ namespace OpenGate
                     catch (Exception Ex3)
                     {
                         App.Error("Start Server failed: " + Ex3.Message);
-                        if (StartedHost != null)
+                        // Dispose whichever reference owns the host:
+                        // post-start steps (clipboard, notice) run in
+                        // this same try after ServerHost assignment, so
+                        // StartedHost alone can be null while the host
+                        // is live and assigned to ServerHost.
+                        WebApplication? FailedHost = StartedHost ?? ServerHost;
+                        if (FailedHost != null)
                         {
                             try
                             {
-                                await StartedHost.DisposeAsync();
+                                await FailedHost.DisposeAsync();
                             }
                             catch (Exception) { }
                         }
@@ -1015,15 +1120,58 @@ namespace OpenGate
                 }
                 else
                 {
+                    if (Tunnel != null)
+                    {
+                        // Restarting over a stale tunnel object: stop
+                        // it first so its process cannot outlive the
+                        // reference replacement below.
+                        try
+                        {
+                            await Tunnel.StopAsync();
+                        }
+                        catch (Exception) { }
+                        Tunnel = null;
+                    }
                     Tunnel.Host? StartedTunnel = null;
+                    Task<OpenGate.Tunnel.Host>? TunnelTask = null;
                     string? NewOwnerSecret = null;
                     using CancellationTokenSource TunnelCancellation = new();
+                    async Task CleanupStartedTunnelAsync()
+                    {
+                        if (StartedTunnel != null)
+                        {
+                            try
+                            {
+                                await StartedTunnel.StopAsync();
+                            }
+                            catch (Exception) { }
+                            StartedTunnel = null;
+                            return;
+                        }
+                        if (TunnelTask != null && !TunnelTask.IsCompleted)
+                        {
+                            TunnelCancellation.Cancel();
+                        }
+                        if (TunnelTask != null)
+                        {
+                            try
+                            {
+                                OpenGate.Tunnel.Host Produced = await TunnelTask;
+                                try
+                                {
+                                    await Produced.StopAsync();
+                                }
+                                catch (Exception) { }
+                            }
+                            catch (Exception) { }
+                        }
+                    }
                     try
                     {
                         App.Info("Starting tunnel. Local = " + ServerURL);
                         TunnelStartInProgress = true;
                         string? TunnelDetail = null;
-                        Task<OpenGate.Tunnel.Host> TunnelTask = OpenGate.Tunnel.Host.StartAsync(
+                        TunnelTask = OpenGate.Tunnel.Host.StartAsync(
                             ServerURL,
                             TimeSpan.FromSeconds(90L),
                             TunnelCancellation.Token,
@@ -1084,11 +1232,27 @@ namespace OpenGate
                             }
                         );
                         StartedTunnel = Tunnel = await TunnelTask;
-                        StartedTunnel = null;
                         TunnelStartInProgress = false;
+                        if (TunnelCancellation.IsCancellationRequested)
+                        {
+                            // Esc raced startup completion: honor the
+                            // cancel instead of announcing a tunnel the
+                            // user just asked to abort. The catch stops
+                            // StartedTunnel via cleanup.
+                            throw new OperationCanceledException(TunnelCancellation.Token);
+                        }
                         if (OAuth != null)
                         {
-                            (_, NewOwnerSecret) = OAuth.EnsureOwnerSecret();
+                            try
+                            {
+                                (_, NewOwnerSecret) = OAuth.EnsureOwnerSecret();
+                            }
+                            catch (Exception Ex3)
+                            {
+                                App.Warning(
+                                    "Owner secret could not be resolved: " + Ex3.Message
+                                );
+                            }
                         }
                         UpdateStatus();
                         App.Info("Tunnel ready. URL = " + Tunnel.PublicURL);
@@ -1126,11 +1290,13 @@ namespace OpenGate
                         {
                             ApplicationRunning = false;
                         }
+                        StartedTunnel = null;
                     }
                     catch (OperationCanceledException)
                     {
                         TunnelStartInProgress = false;
                         App.Warning("Start Tunnel cancelled.");
+                        await CleanupStartedTunnelAsync();
                         Tunnel = null;
                         UpdateStatus();
                         if (
@@ -1156,14 +1322,7 @@ namespace OpenGate
                     {
                         TunnelStartInProgress = false;
                         App.Error("Start Tunnel failed: " + Ex3.Message);
-                        if (StartedTunnel != null)
-                        {
-                            try
-                            {
-                                await StartedTunnel.StopAsync();
-                            }
-                            catch (Exception) { }
-                        }
+                        await CleanupStartedTunnelAsync();
                         Tunnel = null;
                         UpdateStatus();
                         if (
@@ -1609,7 +1768,35 @@ namespace OpenGate
                 }
                 try
                 {
-                    await ActiveTunnel.RefreshStateAsync();
+                    Task RefreshTask = ActiveTunnel.RefreshStateAsync();
+                    _ = await Task.WhenAny(
+                        RefreshTask,
+                        Task.Delay(TimeSpan.FromSeconds(20L))
+                    );
+                    // Recompute tunnel status (and the console title)
+                    // from refreshed liveness without scheduling
+                    // another refresh the way UpdateStatus would.
+                    TunnelStatus =
+                        Tunnel != null && Tunnel.IsRunning
+                            ? new Status(
+                                "Tunnel Running",
+                                ConsoleColor.Green,
+                                Tunnel.PublicURL
+                            )
+                            : Status.Disconnected;
+                    try
+                    {
+                        string ServerText =
+                            ServerStatus.Detail == null
+                                ? ServerStatus.Label
+                                : ServerStatus.Label + " (" + ServerStatus.Detail + ")";
+                        string TunnelText =
+                            TunnelStatus.Detail == null
+                                ? TunnelStatus.Label
+                                : TunnelStatus.Label + " (" + TunnelStatus.Detail + ")";
+                        Console.Title = "Open-Gate | " + ServerText + " | " + TunnelText;
+                    }
+                    catch (Exception) { }
                 }
                 catch (Exception) { }
                 finally

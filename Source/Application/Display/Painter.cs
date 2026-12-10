@@ -194,6 +194,8 @@ namespace OpenGate.Display
 
         private static bool AppUserModelIDSet;
 
+        private static bool AppUserModelIDAttempted;
+
         internal static void SetConsoleIcon()
         {
             try
@@ -239,14 +241,23 @@ namespace OpenGate.Display
 
         private static bool SetAppUserModelID(nint Window)
         {
-            if (!OperatingSystem.IsWindows())
+            if (!OperatingSystem.IsWindows() || AppUserModelIDAttempted)
             {
                 return false;
             }
+            // One attempt per process: the property-store outcome for a
+            // given console window does not change between fullscreen
+            // entries, so retrying only re-acquires (and leaks) another
+            // store reference.
+            AppUserModelIDAttempted = true;
             try
             {
                 Guid InterfaceID = new("886d8eeb-8cf2-4446-8d02-cdba1dbdcf99");
-                int Result = SHGetPropertyStoreForWindow(Window, ref InterfaceID, out IPropertyStoreProxy? Store);
+                int Result = SHGetPropertyStoreForWindow(
+                    Window,
+                    ref InterfaceID,
+                    out IPropertyStoreProxy? Store
+                );
                 if (Result != 0 || Store == null)
                 {
                     return false;
@@ -282,6 +293,20 @@ namespace OpenGate.Display
                 finally
                 {
                     Marshal.FreeCoTaskMem(StringPointer);
+                    // Best-effort release of the property-store
+                    // reference. Source-generated COM proxies cannot be
+                    // released via Marshal.ReleaseComObject
+                    // (SYSLIB1099), so this is guarded; the
+                    // attempted-once bound in SetAppUserModelID keeps
+                    // any residual reference to at most one per process
+                    // instead of one per fullscreen entry.
+#pragma warning disable SYSLIB1099
+                    try
+                    {
+                        _ = Marshal.ReleaseComObject(Store);
+                    }
+                    catch (Exception) { }
+#pragma warning restore SYSLIB1099
                 }
             }
             catch (COMException ComException)

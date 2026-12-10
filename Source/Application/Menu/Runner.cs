@@ -27,6 +27,11 @@ namespace OpenGate.Menu
 
         private const uint MouseHorizontalWheelFlag = 0x0008;
 
+        // MOUSE_MOVED: a press-and-drag emits move records with the
+        // button bit still set; treating them as clicks would toggle
+        // every row crossed.
+        private const uint MouseMovedFlag = 0x0001;
+
         private const uint ShiftPressedControlState = 0x0010;
 
         private const ushort VirtualKeyEscape = 0x1B;
@@ -327,9 +332,13 @@ namespace OpenGate.Menu
                 }
                 if (InputHandleValid)
                 {
-                    // Discard mouse records queued while the busy screen was
-                    // up so stale clicks cannot activate the next menu.
-                    for (int DrainAttempt = 0; DrainAttempt < 64; DrainAttempt++)
+                    // Discard everything queued while the busy screen
+                    // was up (keys and mouse records alike) so stale
+                    // input cannot activate the next menu. The drain
+                    // must not stop at the first non-mouse record —
+                    // keys queued behind mouse records would leak into
+                    // the following notice/menu.
+                    for (int DrainAttempt = 0; DrainAttempt < 256; DrainAttempt++)
                     {
                         InputRecord PendingRecord = default;
                         uint PendingAvailable = 0;
@@ -341,7 +350,6 @@ namespace OpenGate.Menu
                                 out PendingAvailable
                             )
                             || PendingAvailable == 0
-                            || PendingRecord.EventType != MouseEventRecordType
                         )
                         {
                             break;
@@ -431,7 +439,8 @@ namespace OpenGate.Menu
                         return false;
                     }
                     if (
-                        (Mouse.EventFlags & MouseHorizontalWheelFlag) != 0
+                        (Mouse.EventFlags & MouseMovedFlag) != 0
+                        || (Mouse.EventFlags & MouseHorizontalWheelFlag) != 0
                         || (Mouse.ButtonState & 1) == 0
                     )
                     {

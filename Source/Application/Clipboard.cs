@@ -10,43 +10,56 @@ namespace OpenGate
         internal static bool TryCopy(string? Text)
         {
             // The clipboard can be momentarily locked by another process;
-            // retry briefly instead of failing the copy outright.
-            for (int Attempt = 1; Attempt <= 5; Attempt++)
+            // retry briefly instead of failing the copy outright. Never
+            // throws: callers (menu secret copy, server/tunnel start
+            // flows) treat failure as a logged false, not a crash.
+            try
             {
-                if (TryCopyOnce(Text))
+                for (int Attempt = 1; Attempt <= 5; Attempt++)
                 {
-                    return true;
+                    if (TryCopyOnce(Text))
+                    {
+                        return true;
+                    }
+                    if (Attempt < 5)
+                    {
+                        Thread.Sleep(100);
+                    }
                 }
-                if (Attempt < 5)
-                {
-                    Thread.Sleep(100);
-                }
+                return false;
             }
-            return false;
+            catch (Exception)
+            {
+                return false;
+            }
         }
 
         private static bool TryCopyOnce(string? Text)
         {
-            if (string.IsNullOrEmpty(Text) || !OpenClipboard(0))
+            if (string.IsNullOrEmpty(Text))
             {
                 return false;
             }
+            nint Memory = 0;
+            bool OwnershipTransferred = false;
+            bool MemoryFreed = false;
             try
             {
-                if (!EmptyClipboard())
-                {
-                    return false;
-                }
+                // Allocate and fill BEFORE touching the clipboard, so an
+                // allocation/lock/copy failure leaves the user's
+                // existing clipboard contents intact.
                 nuint ByteCount = (nuint)((Text.Length + 1) * 2);
-                nint Memory = GlobalAlloc(GlobalMoveable, ByteCount);
+                Memory = GlobalAlloc(GlobalMoveable, ByteCount);
                 if (Memory == 0)
                 {
+                    MemoryFreed = true;
                     return false;
                 }
                 nint Locked = GlobalLock(Memory);
                 if (Locked == 0)
                 {
                     _ = GlobalFree(Memory);
+                    MemoryFreed = true;
                     return false;
                 }
                 try
@@ -58,17 +71,47 @@ namespace OpenGate
                 {
                     _ = GlobalUnlock(Memory);
                 }
-                nint Result = SetClipboardData(UnicodeTextFormat, Memory);
-                if (Result == 0)
+                if (!OpenClipboard(0))
                 {
                     _ = GlobalFree(Memory);
+                    MemoryFreed = true;
                     return false;
                 }
-                return true;
+                try
+                {
+                    if (!EmptyClipboard())
+                    {
+                        _ = GlobalFree(Memory);
+                        MemoryFreed = true;
+                        return false;
+                    }
+                    nint Result = SetClipboardData(UnicodeTextFormat, Memory);
+                    if (Result == 0)
+                    {
+                        _ = GlobalFree(Memory);
+                        MemoryFreed = true;
+                        return false;
+                    }
+                    // The clipboard now owns the memory.
+                    OwnershipTransferred = true;
+                    return true;
+                }
+                finally
+                {
+                    _ = CloseClipboard();
+                }
             }
-            finally
+            catch (Exception)
             {
-                _ = CloseClipboard();
+                if (!OwnershipTransferred && !MemoryFreed && Memory != 0)
+                {
+                    try
+                    {
+                        _ = GlobalFree(Memory);
+                    }
+                    catch (Exception) { }
+                }
+                return false;
             }
         }
 

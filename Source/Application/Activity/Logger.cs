@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Cryptography;
 using Microsoft.Extensions.Logging;
 
@@ -25,7 +26,10 @@ namespace OpenGate.Activity
 
             public bool IsEnabled(LogLevel LogLevel)
             {
-                return LogLevel >= LogLevel.Information;
+                // LogLevel.None (6) is numerically above Critical, so a
+                // plain >= check would wrongly report it enabled.
+                return LogLevel is not LogLevel.None
+                    && LogLevel >= LogLevel.Information;
             }
 
             public void Log<TState>(
@@ -128,7 +132,8 @@ namespace OpenGate.Activity
                 {
                     return
                         "Last failure "
-                        + LastFailureUtc.Value.ToLocalTime().ToString("HH:mm:ss")
+                        + LastFailureUtc.Value.ToLocalTime()
+                            .ToString("HH:mm:ss", CultureInfo.InvariantCulture)
                         + " — "
                         + LastFailureCategory
                         + ": "
@@ -141,7 +146,8 @@ namespace OpenGate.Activity
                 {
                     return
                         "Last success "
-                        + LastSuccessUtc.Value.ToLocalTime().ToString("HH:mm:ss")
+                        + LastSuccessUtc.Value.ToLocalTime()
+                            .ToString("HH:mm:ss", CultureInfo.InvariantCulture)
                         + " — "
                         + LastSuccessSummary;
                 }
@@ -151,7 +157,9 @@ namespace OpenGate.Activity
 
         private static string Truncate(string Text, int MaxLength)
         {
-            string SingleLine = Text.ReplaceLineEndings(" ").Trim();
+            string SingleLine = App.SanitizeTerminalText(
+                Text.ReplaceLineEndings(" ").Trim()
+            );
             return SingleLine.Length <= MaxLength
                 ? SingleLine
                 : SingleLine[..MaxLength] + "…";
