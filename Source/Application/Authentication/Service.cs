@@ -590,6 +590,16 @@ namespace OpenGate.Authentication
             // this base set: it still requires the stored registration
             // scope to contain it.
             Allowed = Allowed.Union([ReadScope, OpenIDScope]).ToArray();
+            // An already-approved client re-authorizing may also ask
+            // for write access: the consent screen displays the full
+            // requested scope for owner approval before any code is
+            // issued, so escalation is owner-gated there. Brand-new
+            // pending clients still need mcp:write in their stored
+            // registration scope (above).
+            if (IsApprovedClient(ClientID))
+            {
+                Allowed = Allowed.Union([WriteScope]).ToArray();
+            }
             return Requested.All(Scope => Allowed.Contains(Scope));
         }
 
