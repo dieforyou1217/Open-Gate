@@ -34,12 +34,12 @@ namespace OpenGate.Tools.EditFile
         public long ReplacementsMade { get; set; }
 
         [Description(
-            "Byte offset in the ORIGINAL file where the first affected span starts (BOM included), or null when nothing was affected."
+            "Byte offset in the ORIGINAL file where the first affected span starts (BOM included), or null when nothing was affected. For MultiOperation this describes the first operation's span in original coordinates."
         )]
         public long? AffectedStartByte { get; set; }
 
         [Description(
-            "Byte offset in the ORIGINAL file where the last affected span ends (exclusive), or null when nothing was affected."
+            "Byte offset in the ORIGINAL file where the last affected span ends (exclusive), or null when nothing was affected. For MultiOperation this is the first operation's span end in original coordinates."
         )]
         public long? AffectedEndByte { get; set; }
 
@@ -76,7 +76,7 @@ namespace OpenGate.Tools.EditFile
         public bool AtomicReplaceUsed { get; set; }
 
         [Description(
-            "Whether file attributes and ACLs were preserved by the commit. Atomic replacement creates a new file object, so file identity and creation time always change on commit; see Warnings."
+            "Whether file attributes and ACLs were preserved by the commit. Atomic replacement preserves attributes, ACLs, and creation time (ReplaceFile) but the file receives the replacement file's identity (new file ID); see Warnings."
         )]
         public bool MetadataPreserved { get; set; }
 

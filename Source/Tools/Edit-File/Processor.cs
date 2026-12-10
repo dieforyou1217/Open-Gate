@@ -15,11 +15,16 @@ namespace OpenGate.Tools.EditFile
 
         private const int AbsoluteMaxReplacements = 100000;
 
+        private const int AbsoluteMaxOperations = 1000;
+
         private const int DefaultMaxReplacements = 1000;
 
         private const int AbsoluteMaxOutputCharacters = 8000000;
 
-        private const uint ReplaceFileWriteThrough = 0x00000001;
+        // ReplaceFileW is called with flags=0: REPLACEFILE_WRITE_THROUGH
+        // (0x00000001) is documented as unsupported. Durability comes
+        // from the explicit Flush(flushToDisk: true) on the temporary
+        // file before replacement instead.
 
         internal sealed class EditException(string Category, string Message)
             : InvalidOperationException(Message)
@@ -133,6 +138,7 @@ namespace OpenGate.Tools.EditFile
             byte[] OriginalBytes = [];
             string OriginalFinalPath = Text2;
             string DetectedEncodingName = "UTF8";
+            string EffectiveEncodingName = "UTF8";
             int BomLength = 0;
             byte[] BomBytes = [];
             string OriginalText = string.Empty;
@@ -297,6 +303,14 @@ namespace OpenGate.Tools.EditFile
                     NormalizeValue(Request.Encoding, "Auto") == "Auto"
                         ? DetectedEncodingName
                         : NormalizeValue(Request.Encoding, "UTF8");
+                EffectiveEncodingName = EffectiveName;
+                if (BomLength > 0 && EffectiveName != DetectedEncodingName)
+                {
+                    throw new EditException(
+                        "InvalidParameters",
+                        $"Encoding {EffectiveName} conflicts with the file's existing {DetectedEncodingName} BOM. Omit Encoding (Auto) or match the file encoding; the BOM is never silently paired with a mismatched body encoding."
+                    );
+                }
                 bool StrictDecoding =
                     NormalizeValue(Request.DecodingErrors, "Strict") == "Strict";
                 Encoding DecodeEncoding = CreateDecodingEncoding(
@@ -496,13 +510,13 @@ namespace OpenGate.Tools.EditFile
                 AffectedStartByte = CharToByteOffset(
                     OriginalText,
                     AffectedCharStart.Value,
-                    DetectedEncodingName,
+                    EffectiveEncodingName,
                     BomLength
                 );
                 AffectedEndByte = CharToByteOffset(
                     OriginalText,
                     AffectedCharEnd!.Value,
-                    DetectedEncodingName,
+                    EffectiveEncodingName,
                     BomLength
                 );
             }
@@ -640,8 +654,17 @@ namespace OpenGate.Tools.EditFile
                     + Guid.NewGuid().ToString("N")
                     + ".tmp"
             );
+            string BackupPath = Path.Combine(
+                DirectoryPath,
+                "."
+                    + Path.GetFileName(Text2)
+                    + ".edit-backup-"
+                    + Guid.NewGuid().ToString("N")
+                    + ".bak"
+            );
             bool ClearedReadOnly = false;
             bool WasReadOnly = false;
+            bool PreserveArtifacts = false;
             try
             {
                 using (FileStream TempStream = new(TempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
@@ -663,17 +686,6 @@ namespace OpenGate.Tools.EditFile
                 }
                 if (FileExists)
                 {
-                    // Recheck the original immediately before replacement:
-                    // identity, size, mtime, and a fresh full hash read
-                    // through a new handle must match the state the edit
-                    // was computed from.
-                    RecheckOriginal(
-                        Text2,
-                        OriginalFinalPath,
-                        SHA256Before,
-                        OriginalIdentity,
-                        Permissions
-                    );
                     FileAttributes Attributes = File.GetAttributes(Text2);
                     WasReadOnly = (Attributes & FileAttributes.ReadOnly) != 0;
                     if (WasReadOnly)
@@ -681,22 +693,100 @@ namespace OpenGate.Tools.EditFile
                         File.SetAttributes(Text2, Attributes & ~FileAttributes.ReadOnly);
                         ClearedReadOnly = true;
                     }
-                    bool Replaced = ReplaceFileW(
-                        Text2,
-                        TempPath,
-                        null,
-                        ReplaceFileWriteThrough,
-                        nint.Zero,
-                        nint.Zero
-                    );
+                    // Hold the original open deny-write (share Read|Delete
+                    // only) from recheck through replacement, closing the
+                    // verify-then-replace race: cooperating writers get a
+                    // sharing violation instead of silently changing the
+                    // file after its fingerprint was verified. Raw
+                    // bypassing writers remain a same-user residual,
+                    // caught by post-write hash verification.
+                    bool Replaced;
+                    int ReplaceError;
+                    bool RecoveredAsCommitted = false;
+                    using (FileStream RecheckStream = OpenDenyWriteReadStream(Text2))
+                    {
+                        RecheckOriginalStream(
+                            RecheckStream,
+                            Text2,
+                            OriginalFinalPath,
+                            SHA256Before,
+                            OriginalIdentity,
+                            Permissions
+                        );
+                        Replaced = ReplaceFileW(
+                            Text2,
+                            TempPath,
+                            BackupPath,
+                            0,
+                            nint.Zero,
+                            nint.Zero
+                        );
+                        ReplaceError = Replaced ? 0 : Marshal.GetLastWin32Error();
+                    }
                     if (!Replaced)
                     {
-                        int Error = Marshal.GetLastWin32Error();
-                        throw new EditException(
-                            "NativeOperationFailed",
-                            $"Atomic replacement failed (Win32 error {Error}); the original file was not modified. Close handles to the file and retry."
-                        );
+                        // Never assume the failure left files untouched:
+                        // inspect the actual states first (documented
+                        // ReplaceFile failure modes can leave the target
+                        // and replacement under changed names).
+                        string? TargetHash = TryHashFileIfExists(Text2);
+                        if (
+                            string.Equals(TargetHash, SHA256After, StringComparison.Ordinal)
+                        )
+                        {
+                            Replaced = true;
+                            RecoveredAsCommitted = true;
+                        }
+                        else if (
+                            string.Equals(TargetHash, SHA256Before, StringComparison.Ordinal)
+                        )
+                        {
+                            throw new EditException(
+                                "NativeOperationFailed",
+                                $"Atomic replacement failed (Win32 error {ReplaceError}) and the original file was verified unchanged (SHA-256 match). Close handles to the file and retry."
+                            );
+                        }
+                        else
+                        {
+                            string? BackupHash = TryHashFileIfExists(BackupPath);
+                            if (
+                                string.Equals(
+                                    BackupHash,
+                                    SHA256Before,
+                                    StringComparison.Ordinal
+                                )
+                            )
+                            {
+                                try
+                                {
+                                    if (File.Exists(Text2))
+                                    {
+                                        File.Delete(Text2);
+                                    }
+                                    File.Move(BackupPath, Text2, overwrite: false);
+                                    throw new EditException(
+                                        "NativeOperationFailed",
+                                        $"Atomic replacement failed (Win32 error {ReplaceError}); the original file was restored from the replacement backup and verified unchanged. Close handles to the file and retry."
+                                    );
+                                }
+                                catch (Exception RestoreEx)
+                                    when (RestoreEx is not EditException)
+                                {
+                                    PreserveArtifacts = true;
+                                    throw new EditException(
+                                        "NativeOperationFailed",
+                                        $"Atomic replacement failed (Win32 error {ReplaceError}) and automatic restore from backup also failed ({RestoreEx.Message}). Recovery artifacts preserved at {TempPath} and {BackupPath}; manual recovery is required."
+                                    );
+                                }
+                            }
+                            PreserveArtifacts = true;
+                            throw new EditException(
+                                "NativeOperationFailed",
+                                $"Atomic replacement failed (Win32 error {ReplaceError}) and the final state could not be verified (target SHA-256: {TargetHash ?? "<missing>"}). Recovery artifacts preserved at temporary file {TempPath} and backup {BackupPath}; inspect them before retrying. The original may not be intact."
+                            );
+                        }
                     }
+                    _ = RecoveredAsCommitted;
                 }
                 else
                 {
@@ -765,7 +855,7 @@ namespace OpenGate.Tools.EditFile
                 if (FileExists)
                 {
                     PostCommitWarning =
-                        "Atomic replacement creates a new file object: file identity and creation time change, while attributes and ACLs are preserved by ReplaceFile.";
+                        "Atomic replacement preserves attributes, ACLs, and creation time (ReplaceFile), but the file receives the replacement file's identity (new file ID).";
                     CommitWarnings.Add(PostCommitWarning);
                 }
                 else
@@ -826,18 +916,80 @@ namespace OpenGate.Tools.EditFile
                     }
                     catch (Exception) { }
                 }
-                try
+                if (!PreserveArtifacts)
                 {
-                    if (File.Exists(TempPath))
+                    try
                     {
-                        File.Delete(TempPath);
+                        if (File.Exists(TempPath))
+                        {
+                            File.Delete(TempPath);
+                        }
                     }
+                    catch (Exception) { }
+                    try
+                    {
+                        if (File.Exists(BackupPath))
+                        {
+                            File.Delete(BackupPath);
+                        }
+                    }
+                    catch (Exception) { }
                 }
-                catch (Exception) { }
             }
         }
 
-        private static void RecheckOriginal(
+        private static FileStream OpenDenyWriteReadStream(string Text2)
+        {
+            try
+            {
+                return new FileStream(
+                    Text2,
+                    FileMode.Open,
+                    FileAccess.Read,
+                    FileShare.Read | FileShare.Delete,
+                    4096,
+                    FileOptions.SequentialScan
+                );
+            }
+            catch (IOException Ex)
+            {
+                int Code =
+                    (Ex.HResult & -65536) == unchecked((int)0x80070000)
+                        ? Ex.HResult & 0xFFFF
+                        : 0;
+                throw new EditException(
+                    "NativeOperationFailed",
+                    Code != 0
+                        ? $"The target file could not be locked deny-write for the commit recheck (Win32 error {Code}); the original file was not modified. Close handles to the file and retry."
+                        : "The target file could not be locked deny-write for the commit recheck; the original file was not modified. Close handles to the file and retry."
+                );
+            }
+        }
+
+        private static string? TryHashFileIfExists(string Path)
+        {
+            try
+            {
+                if (!File.Exists(Path))
+                {
+                    return null;
+                }
+                using FileStream Stream = new(
+                    Path,
+                    FileMode.Open,
+                    FileAccess.Read,
+                    FileShare.ReadWrite | FileShare.Delete
+                );
+                return Convert.ToHexStringLower(SHA256.HashData(Stream));
+            }
+            catch (Exception)
+            {
+                return null;
+            }
+        }
+
+        private static void RecheckOriginalStream(
+            FileStream StreamObject,
             string Text2,
             string OriginalFinalPath,
             string SHA256Before,
@@ -845,10 +997,6 @@ namespace OpenGate.Tools.EditFile
             EditFilePermissionSettings Permissions
         )
         {
-            using FileStream StreamObject = PathGuard.OpenReadStream(
-                Text2,
-                Permissions.FollowLinks
-            );
             string FinalPath = PathGuard.EnsureOpenedStreamTargetAllowed(
                 StreamObject,
                 Permissions.AllowNetworkPaths,
@@ -1284,9 +1432,17 @@ namespace OpenGate.Tools.EditFile
                 );
                 TotalMatches += Outcome.MatchesFound;
                 TotalReplacements += Outcome.ReplacementsMade;
-                if (Outcome.AffectedCharStart.HasValue)
+                int TransactionLimit = Request.MaxReplacements ?? DefaultMaxReplacements;
+                if (TotalReplacements > TransactionLimit)
                 {
-                    FirstStart ??= Outcome.AffectedCharStart;
+                    throw new EditException(
+                        "ReplacementLimitExceeded",
+                        $"MultiOperation would apply {TotalReplacements} replacements in total, exceeding MaxReplacements ({TransactionLimit}) for the whole transaction. Nothing was modified."
+                    );
+                }
+                if (FirstStart == null && Outcome.AffectedCharStart.HasValue)
+                {
+                    FirstStart = Outcome.AffectedCharStart;
                     LastEnd = Outcome.AffectedCharEnd;
                 }
                 Current = Outcome.NewText;
@@ -1380,6 +1536,13 @@ namespace OpenGate.Tools.EditFile
                     throw new EditException(
                         "InvalidParameters",
                         "OperationsJson must contain at least one operation."
+                    );
+                }
+                if (Operations.Count > AbsoluteMaxOperations)
+                {
+                    throw new EditException(
+                        "InvalidParameters",
+                        $"OperationsJson contains {Operations.Count} operations, exceeding the maximum of {AbsoluteMaxOperations} per transaction."
                     );
                 }
                 return Operations;
@@ -2129,13 +2292,27 @@ namespace OpenGate.Tools.EditFile
                     RawLine,
                     HunkNumber
                 );
-                _ = NewStart;
                 PatchIndex++;
-                int HunkLineIndex = (OldCount == 0 ? OldStart : OldStart - 1) + Delta;
+                int HunkLineIndex = OldCount == 0 ? OldStart : OldStart - 1;
                 if (HunkLineIndex < ConsumedUpTo || HunkLineIndex > Lines.Count)
                 {
                     throw InvalidPatch(
                         $"Hunk {HunkNumber} position {OldStart} overlaps earlier hunks or is outside the file."
+                    );
+                }
+                // Old positions are original-file coordinates (no Delta
+                // adjustment); the new-file start must agree with the
+                // running delta from earlier hunks. A zero-count new
+                // range addresses the line before the change; a normal
+                // range addresses its first new line (1-based).
+                int ExpectedNewStart =
+                    NewCount == 0
+                        ? HunkLineIndex + Delta
+                        : HunkLineIndex + Delta + 1;
+                if (NewStart != ExpectedNewStart)
+                {
+                    throw InvalidPatch(
+                        $"Hunk {HunkNumber}: new-file start position {NewStart} does not match expected {ExpectedNewStart}."
                     );
                 }
                 for (int CopyIndex = ConsumedUpTo; CopyIndex < HunkLineIndex; CopyIndex++)
@@ -2265,6 +2442,10 @@ namespace OpenGate.Tools.EditFile
                 ConsumedUpTo = Cursor;
                 Delta += NewCount - OldCount;
             }
+            if (HunkNumber == 0)
+            {
+                throw InvalidPatch("Patch contains no hunks.");
+            }
             for (int CopyIndex = ConsumedUpTo; CopyIndex < Lines.Count; CopyIndex++)
             {
                 Output.Append(Lines[CopyIndex].Content);
@@ -2375,7 +2556,13 @@ namespace OpenGate.Tools.EditFile
                 }
                 Copy.Write(Buffer, 0, Read);
             }
-            _ = ExpectedSize;
+            if (Total != ExpectedSize)
+            {
+                throw new EditException(
+                    "FileChanged",
+                    $"The file size changed while it was being read (expected {ExpectedSize} bytes, read {Total}); nothing was modified. Re-read the file and retry."
+                );
+            }
             _ = StreamObject.Seek(0, SeekOrigin.Begin);
             return Copy.ToArray();
         }
@@ -2715,14 +2902,26 @@ namespace OpenGate.Tools.EditFile
                 }
             }
             string Diff = Builder.ToString();
+            const string TruncatedSuffix = "\n... (preview truncated)";
             if (Diff.Length > MaxChars)
             {
-                int Cut = Diff.LastIndexOf('\n', Math.Min(MaxChars, Diff.Length - 1));
-                if (Cut < 0)
+                if (MaxChars <= TruncatedSuffix.Length)
                 {
-                    Cut = Math.Min(MaxChars, Diff.Length);
+                    Diff = Diff[..MaxChars];
                 }
-                Diff = Diff[..Cut] + "\n... (preview truncated)";
+                else
+                {
+                    int EffectiveLimit = MaxChars - TruncatedSuffix.Length;
+                    int Cut = Diff.LastIndexOf(
+                        '\n',
+                        Math.Min(EffectiveLimit, Diff.Length - 1)
+                    );
+                    if (Cut < 0)
+                    {
+                        Cut = EffectiveLimit;
+                    }
+                    Diff = Diff[..Cut] + TruncatedSuffix;
+                }
             }
             return Diff;
         }
