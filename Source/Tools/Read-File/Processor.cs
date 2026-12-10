@@ -265,7 +265,7 @@ namespace OpenGate.Tools.ReadFile
         {
             const string ConfigurationMessage =
                 "Local configuration is invalid. Read-File refused the request. "
-                + "Fix Workspace.json or reset it in Open-Gate under Configure Permissions.";
+                + "Fix the Open-Gate configuration file or reset it in Open-Gate under Configure Permissions.";
             if (ExceptionObject is McpException McpError)
             {
                 return ("ToolError", McpError.Message);
@@ -353,7 +353,7 @@ namespace OpenGate.Tools.ReadFile
                 return (
                     "ConfigurationInvalid",
                     "Local configuration is invalid. Read-File refused the request. "
-                    + "Fix Workspace.json or reset it in Open-Gate under Configure Permissions."
+                    + "Fix the Open-Gate configuration file or reset it in Open-Gate under Configure Permissions."
                 );
             }
             if (Text.Contains("took too long to evaluate", StringComparison.Ordinal))
@@ -1088,6 +1088,7 @@ namespace OpenGate.Tools.ReadFile
                     HasData = true;
                     char Terminator = Buffer[Index];
                     Position = Index + 1;
+                    bool ConsumedLineFeed = false;
                     if (Terminator == '\r')
                     {
                         if (Position >= Count)
@@ -1097,10 +1098,16 @@ namespace OpenGate.Tools.ReadFile
                         if (Position < Count && Buffer[Position] == '\n')
                         {
                             Position++;
+                            ConsumedLineFeed = true;
                         }
                     }
                     EstimatedBytes =
-                        ByteCount + EncodingObject.GetByteCount(Environment.NewLine);
+                        ByteCount
+                        + EncodingObject.GetByteCount(
+                            Terminator == '\r'
+                                ? (ConsumedLineFeed ? "\r\n" : "\r")
+                                : "\n"
+                        );
                     return Builder.ToString();
                 }
                 if (!HasData)
@@ -1108,7 +1115,7 @@ namespace OpenGate.Tools.ReadFile
                     EstimatedBytes = 0;
                     return null;
                 }
-                EstimatedBytes = ByteCount + EncodingObject.GetByteCount(Environment.NewLine);
+                EstimatedBytes = ByteCount;
                 return Builder.ToString();
             }
 
@@ -2015,6 +2022,8 @@ namespace OpenGate.Tools.ReadFile
                 CaseSensitive = Request.CaseSensitive,
                 MaxMatches = Request.MaxMatches,
                 MatchOffset = Request.MatchOffset,
+                ScanStartByte = Request.ScanStartByte,
+                SearchSnapshot = Request.SearchSnapshot,
                 ContextBeforeLines = Request.ContextBeforeLines,
                 ContextAfterLines = Request.ContextAfterLines,
                 Encoding = Request.Encoding,
