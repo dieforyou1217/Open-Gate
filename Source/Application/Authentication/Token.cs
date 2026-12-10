@@ -58,9 +58,9 @@ namespace OpenGate.Authentication
                     string Field(string Name) =>
                         Values.TryGetValue(Name, out string? Found) ? Found : string.Empty;
                     string GrantType = Field("grant_type");
-                    string? FormClientId = Field("client_id");
+                    string? FormClientID = Field("client_id");
                     string? FormClientSecret = Field("client_secret");
-                    string? BasicClientId = null;
+                    string? BasicClientID = null;
                     string? BasicClientSecret = null;
                     string? Authorization = Context.Request.Headers.Authorization.ToString();
                     if (
@@ -79,7 +79,7 @@ namespace OpenGate.Authentication
                             int Colon = Decoded.IndexOf(':');
                             if (Colon >= 0)
                             {
-                                BasicClientId = Decoded[..Colon];
+                                BasicClientID = Decoded[..Colon];
                                 BasicClientSecret = Decoded[(Colon + 1)..];
                             }
                         }
@@ -87,7 +87,7 @@ namespace OpenGate.Authentication
                             when (Ex is FormatException or ArgumentException)
                         { }
                     }
-                    string? PresentedClientId = BasicClientId ?? FormClientId;
+                    string? PresentedClientID = BasicClientID ?? FormClientID;
 
                     static IResult InvalidClient(string Description) =>
                         Results.Json(
@@ -146,8 +146,8 @@ namespace OpenGate.Authentication
                                 );
                             }
                             if (
-                                string.IsNullOrEmpty(PresentedClientId)
-                                || PresentedClientId != Pending.ClientId
+                                string.IsNullOrEmpty(PresentedClientID)
+                                || PresentedClientID != Pending.ClientID
                             )
                             {
                                 return InvalidClient(
@@ -165,7 +165,7 @@ namespace OpenGate.Authentication
                                 );
                             }
                             string[]? CodeGrants = Service.ResolveRegisteredGrants(
-                                Pending.ClientId
+                                Pending.ClientID
                             );
                             if (
                                 CodeGrants == null
@@ -199,10 +199,10 @@ namespace OpenGate.Authentication
                             }
                             if (
                                 !Service.AuthenticateClient(
-                                    Pending.ClientId,
-                                    BasicClientId,
+                                    Pending.ClientID,
+                                    BasicClientID,
                                     BasicClientSecret,
-                                    FormClientId,
+                                    FormClientID,
                                     FormClientSecret,
                                     out string CodeAuthDescription
                                 )
@@ -219,7 +219,7 @@ namespace OpenGate.Authentication
                                     : Pending.Scope.Trim();
                             if (
                                 !Service.IssueTokens(
-                                    Pending.ClientId,
+                                    Pending.ClientID,
                                     GrantedScope,
                                     out string IssuedAccess,
                                     out string IssuedRefresh
@@ -229,15 +229,15 @@ namespace OpenGate.Authentication
                                 return ServerError();
                             }
                             _ = Service.Codes.TryRemove(Code, out _);
-                            string? IdToken = ScopeIncludesOpenId(GrantedScope)
-                                ? CreateIdToken(
-                                    Pending.ClientId,
+                            string? IDToken = ScopeIncludesOpenID(GrantedScope)
+                                ? CreateIDToken(
+                                    Pending.ClientID,
                                     GetPublicBaseUrl(Context),
                                     string.IsNullOrWhiteSpace(Pending.Nonce) ? null : Pending.Nonce
                                 )
                                 : null;
                             return Results.Json(
-                                TokenResponse(IssuedAccess, IssuedRefresh, IdToken, GrantedScope)
+                                TokenResponse(IssuedAccess, IssuedRefresh, IDToken, GrantedScope)
                             );
                         }
                     }
@@ -247,24 +247,24 @@ namespace OpenGate.Authentication
                         {
                             SettingsLoadResult Loaded =
                                 SettingsLoader.LoadExistingDetailed();
-                            string? ExpectedClientId = Loaded.IsUsable
-                                ? Loaded.Settings!.Auth.ClientId
+                            string? ExpectedClientID = Loaded.IsUsable
+                                ? Loaded.Settings!.Auth.ClientID
                                 : null;
                             // Dynamic registry: a previously approved
                             // client that is no longer the latest mirror
                             // still refreshes against its own record.
                             if (
                                 Loaded.IsUsable
-                                && !string.IsNullOrEmpty(PresentedClientId)
-                                && PresentedClientId != ExpectedClientId
+                                && !string.IsNullOrEmpty(PresentedClientID)
+                                && PresentedClientID != ExpectedClientID
                                 && Loaded.Settings!.Auth.Clients != null
                             )
                             {
                                 ClientRecord? RecordTarget = Loaded.Settings.Auth.Clients.FirstOrDefault(
                                     Entry =>
                                         string.Equals(
-                                            Entry.ClientId,
-                                            PresentedClientId,
+                                            Entry.ClientID,
+                                            PresentedClientID,
                                             StringComparison.Ordinal
                                         )
                                 );
@@ -272,10 +272,10 @@ namespace OpenGate.Authentication
                                 {
                                     if (
                                         !Service.AuthenticateClient(
-                                            RecordTarget.ClientId!,
-                                            BasicClientId,
+                                            RecordTarget.ClientID!,
+                                            BasicClientID,
                                             BasicClientSecret,
-                                            FormClientId,
+                                            FormClientID,
                                             FormClientSecret,
                                             out string RecordAuthDescription
                                         )
@@ -284,7 +284,7 @@ namespace OpenGate.Authentication
                                         return InvalidClient(RecordAuthDescription);
                                     }
                                     string[]? RecordGrants = Service.ResolveRegisteredGrants(
-                                        RecordTarget.ClientId!
+                                        RecordTarget.ClientID!
                                     );
                                     if (
                                         RecordGrants == null
@@ -320,7 +320,7 @@ namespace OpenGate.Authentication
                                             : RecordTarget.GrantedScope.Trim();
                                     if (
                                         !Service.IssueTokens(
-                                            RecordTarget.ClientId!,
+                                            RecordTarget.ClientID!,
                                             RecordScope,
                                             out string RecordAccess,
                                             out string RecordRefresh
@@ -329,9 +329,9 @@ namespace OpenGate.Authentication
                                     {
                                         return ServerError();
                                     }
-                                    string? RecordIdToken = ScopeIncludesOpenId(RecordScope)
-                                        ? CreateIdToken(
-                                            RecordTarget.ClientId!,
+                                    string? RecordIDToken = ScopeIncludesOpenID(RecordScope)
+                                        ? CreateIDToken(
+                                            RecordTarget.ClientID!,
                                             GetPublicBaseUrl(Context),
                                             null
                                         )
@@ -340,31 +340,31 @@ namespace OpenGate.Authentication
                                         TokenResponse(
                                             RecordAccess,
                                             RecordRefresh,
-                                            RecordIdToken,
+                                            RecordIDToken,
                                             RecordScope
                                         )
                                     );
                                 }
                             }
-                            if (string.IsNullOrEmpty(ExpectedClientId))
+                            if (string.IsNullOrEmpty(ExpectedClientID))
                             {
                                 return InvalidGrant(
                                     "Refresh token is invalid, expired, or superseded."
                                 );
                             }
                             if (
-                                string.IsNullOrEmpty(PresentedClientId)
-                                || PresentedClientId != ExpectedClientId
+                                string.IsNullOrEmpty(PresentedClientID)
+                                || PresentedClientID != ExpectedClientID
                             )
                             {
                                 return InvalidClient("Client authentication failed.");
                             }
                             if (
                                 !Service.AuthenticateClient(
-                                    ExpectedClientId,
-                                    BasicClientId,
+                                    ExpectedClientID,
+                                    BasicClientID,
                                     BasicClientSecret,
-                                    FormClientId,
+                                    FormClientID,
                                     FormClientSecret,
                                     out string RefreshAuthDescription
                                 )
@@ -373,7 +373,7 @@ namespace OpenGate.Authentication
                                 return InvalidClient(RefreshAuthDescription);
                             }
                             string[]? RefreshGrants = Service.ResolveRegisteredGrants(
-                                ExpectedClientId
+                                ExpectedClientID
                             );
                             if (
                                 RefreshGrants == null
@@ -417,7 +417,7 @@ namespace OpenGate.Authentication
                                     : Loaded.Settings.Auth.GrantedScope.Trim();
                             if (
                                 !Service.IssueTokens(
-                                    ExpectedClientId,
+                                    ExpectedClientID,
                                     GrantedScope,
                                     out string IssuedAccess,
                                     out string IssuedRefresh
@@ -426,15 +426,15 @@ namespace OpenGate.Authentication
                             {
                                 return ServerError();
                             }
-                            string? IdToken = ScopeIncludesOpenId(GrantedScope)
-                                ? CreateIdToken(
-                                    ExpectedClientId,
+                            string? IDToken = ScopeIncludesOpenID(GrantedScope)
+                                ? CreateIDToken(
+                                    ExpectedClientID,
                                     GetPublicBaseUrl(Context),
                                     null
                                 )
                                 : null;
                             return Results.Json(
-                                TokenResponse(IssuedAccess, IssuedRefresh, IdToken, GrantedScope)
+                                TokenResponse(IssuedAccess, IssuedRefresh, IDToken, GrantedScope)
                             );
                         }
                     }
@@ -453,7 +453,7 @@ namespace OpenGate.Authentication
         private static Dictionary<string, object?> TokenResponse(
             string AccessToken,
             string RefreshToken,
-            string? IdToken,
+            string? IDToken,
             string Scope
         )
         {
@@ -465,9 +465,9 @@ namespace OpenGate.Authentication
                 ["refresh_token"] = RefreshToken,
                 ["scope"] = Scope,
             };
-            if (IdToken != null)
+            if (IDToken != null)
             {
-                Response["id_token"] = IdToken;
+                Response["id_token"] = IDToken;
             }
             return Response;
         }

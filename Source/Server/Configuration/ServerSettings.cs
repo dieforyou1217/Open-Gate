@@ -25,7 +25,7 @@ namespace OpenGate.Server.Configuration
 
         public string? RefreshTokenHash { get; set; }
 
-        public string? ClientId { get; set; }
+        public string? ClientID { get; set; }
 
         public string? PreviousAccessTokenHash { get; set; }
 
@@ -33,7 +33,7 @@ namespace OpenGate.Server.Configuration
 
         public long? PreviousTokenValidUntilUnixSeconds { get; set; }
 
-        public string? RegisteredClientId { get; set; }
+        public string? RegisteredClientID { get; set; }
 
         public string? RegisteredClientSecretHash { get; set; }
 
@@ -47,7 +47,7 @@ namespace OpenGate.Server.Configuration
 
         public List<string> RegisteredGrantTypes { get; set; } = [];
 
-        public string? PendingClientId { get; set; }
+        public string? PendingClientID { get; set; }
 
         public string? PendingClientSecretHash { get; set; }
 
@@ -57,7 +57,7 @@ namespace OpenGate.Server.Configuration
 
         public List<string> PendingGrantTypes { get; set; } = [];
 
-        public string? IdTokenSigningKeyEncrypted { get; set; }
+        public string? IDTokenSigningKeyEncrypted { get; set; }
 
         public string? OwnerEmail { get; set; }
 
@@ -74,7 +74,7 @@ namespace OpenGate.Server.Configuration
 
     internal sealed class ClientRecord
     {
-        public string? ClientId { get; set; }
+        public string? ClientID { get; set; }
 
         public string? ClientSecretHash { get; set; }
 

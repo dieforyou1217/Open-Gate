@@ -84,7 +84,24 @@ namespace OpenGate.Server.Configuration
 
         private static Mutex? SettingsMutex;
 
+        private const string ConfigFileName = "Configuration.json";
+
+        private const string PreviousConfigFileName = "config.json";
+
+        private const string LegacyWorkspaceFileName = "Workspace.json";
+
+        private static readonly object ConfigMigrationLock = new();
+
+        private static bool ConfigMigrationChecked;
+
         internal static string GetConfigDirectory()
+        {
+            string DirectoryPath = ResolveConfigDirectory();
+            EnsureConfigMigrated(DirectoryPath);
+            return DirectoryPath;
+        }
+
+        private static string ResolveConfigDirectory()
         {
             string? OverrideDirectory = Environment.GetEnvironmentVariable(
                 "OPEN_GATE_CONFIG_DIRECTORY"
@@ -99,26 +116,226 @@ namespace OpenGate.Server.Configuration
                 }
                 return OverrideDirectory;
             }
-            string Text = Environment.GetFolderPath(Environment.SpecialFolder.Personal);
-            if (string.IsNullOrWhiteSpace(Text))
-            {
-                Text = Path.Combine(
-                    Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-                    "Documents"
-                );
-            }
+            string Text = Environment.GetFolderPath(
+                Environment.SpecialFolder.CommonApplicationData
+            );
             if (string.IsNullOrWhiteSpace(Text) || !Path.IsPathRooted(Text))
             {
                 throw new InvalidOperationException(
-                    "Could not determine the user documents folder for local configuration."
+                    "Could not determine the machine-wide app data folder for local configuration."
                 );
             }
             return Path.Combine(Text, "Open-Gate");
         }
 
+        private static List<string> GetConfigMigrationCandidates(string DirectoryPath)
+        {
+            if (
+                !string.IsNullOrWhiteSpace(
+                    Environment.GetEnvironmentVariable("OPEN_GATE_CONFIG_DIRECTORY")
+                )
+            )
+            {
+                return [
+                    Path.Combine(DirectoryPath, PreviousConfigFileName),
+                    Path.Combine(DirectoryPath, LegacyWorkspaceFileName),
+                ];
+            }
+            List<string> Candidates = [Path.Combine(DirectoryPath, PreviousConfigFileName)];
+            string LocalAppData = Environment.GetFolderPath(
+                Environment.SpecialFolder.LocalApplicationData
+            );
+            if (!string.IsNullOrWhiteSpace(LocalAppData) && Path.IsPathRooted(LocalAppData))
+            {
+                Candidates.Add(Path.Combine(LocalAppData, "Open-Gate", ConfigFileName));
+            }
+            string Personal = Environment.GetFolderPath(Environment.SpecialFolder.Personal);
+            if (string.IsNullOrWhiteSpace(Personal))
+            {
+                Personal = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+                    "Documents"
+                );
+            }
+            if (!string.IsNullOrWhiteSpace(Personal) && Path.IsPathRooted(Personal))
+            {
+                Candidates.Add(Path.Combine(Personal, "Open-Gate", LegacyWorkspaceFileName));
+            }
+            return Candidates;
+        }
+
+        private static void TryDeleteEmptyDirectory(string? DirectoryPath)
+        {
+            if (string.IsNullOrEmpty(DirectoryPath) || !Directory.Exists(DirectoryPath))
+            {
+                return;
+            }
+            try
+            {
+                Directory.Delete(DirectoryPath, recursive: false);
+            }
+            catch (Exception Ex) when (Ex is IOException or UnauthorizedAccessException) { }
+        }
+
+        private static void TryDeleteFileAndEmptyDirectory(string PathToDelete)
+        {
+            try
+            {
+                if (File.Exists(PathToDelete))
+                {
+                    File.Delete(PathToDelete);
+                }
+            }
+            catch (Exception Ex) when (Ex is IOException or UnauthorizedAccessException) { }
+            TryDeleteEmptyDirectory(Path.GetDirectoryName(PathToDelete));
+        }
+
+        // One-time migration to the machine-global configuration file
+        // (%ProgramData%\Open-Gate\Configuration.json): an existing
+        // global file wins and any previous-name/per-user/legacy
+        // leftovers are removed; otherwise the first existing previous
+        // config (same folder's old name, then per-user app data, then
+        // the legacy Documents file) is copied through a flushed temp
+        // file, moved into place, directory-flushed, and its source
+        // removed. Any failure leaves the source in place and
+        // GetConfigPath falls back to it.
+        private static void EnsureConfigMigrated(string DirectoryPath)
+        {
+            lock (ConfigMigrationLock)
+            {
+                if (ConfigMigrationChecked)
+                {
+                    return;
+                }
+                ConfigMigrationChecked = true;
+                try
+                {
+                    string ActivePath = Path.Combine(DirectoryPath, ConfigFileName);
+                    List<string> Candidates = GetConfigMigrationCandidates(DirectoryPath);
+                    if (File.Exists(ActivePath))
+                    {
+                        foreach (string Candidate in Candidates)
+                        {
+                            if (
+                                !string.Equals(
+                                    Candidate,
+                                    ActivePath,
+                                    StringComparison.OrdinalIgnoreCase
+                                )
+                            )
+                            {
+                                TryDeleteFileAndEmptyDirectory(Candidate);
+                            }
+                        }
+                        return;
+                    }
+                    string? SourcePath = Candidates.FirstOrDefault(File.Exists);
+                    if (SourcePath == null)
+                    {
+                        foreach (string Candidate in Candidates)
+                        {
+                            TryDeleteEmptyDirectory(Path.GetDirectoryName(Candidate));
+                        }
+                        return;
+                    }
+                    Directory.CreateDirectory(DirectoryPath);
+                    string TempPath = ActivePath + ".migrate-" + Guid.NewGuid().ToString("N");
+                    using (FileStream TempStream = new(TempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                    {
+                        using FileStream SourceStream = new(
+                            SourcePath,
+                            FileMode.Open,
+                            FileAccess.Read,
+                            FileShare.ReadWrite
+                        );
+                        SourceStream.CopyTo(TempStream);
+                        TempStream.Flush(flushToDisk: true);
+                    }
+                    File.Move(TempPath, ActivePath, overwrite: false);
+                    FlushConfigDirectoryDurable(ActivePath);
+                    try
+                    {
+                        string MigratedContents = File.ReadAllText(ActivePath);
+                        ServerSettings ParsedSettings = ParseSettings(
+                            MigratedContents,
+                            out _
+                        );
+                        string CanonicalContents = SerializeSettings(ParsedSettings);
+                        if (
+                            !string.Equals(
+                                MigratedContents,
+                                CanonicalContents,
+                                StringComparison.Ordinal
+                            )
+                        )
+                        {
+                            string NormalizedTempPath =
+                                ActivePath + ".migrate-" + Guid.NewGuid().ToString("N") + ".tmp";
+                            using (FileStream NormalizedStream = new(
+                                NormalizedTempPath,
+                                FileMode.CreateNew,
+                                FileAccess.Write,
+                                FileShare.None
+                            ))
+                            {
+                                byte[] CanonicalBytes = Encoding.UTF8.GetBytes(CanonicalContents);
+                                NormalizedStream.Write(
+                                    CanonicalBytes,
+                                    0,
+                                    CanonicalBytes.Length
+                                );
+                                NormalizedStream.Flush(flushToDisk: true);
+                            }
+                            File.Move(
+                                NormalizedTempPath,
+                                ActivePath,
+                                overwrite: true
+                            );
+                            FlushConfigDirectoryDurable(ActivePath);
+                        }
+                    }
+                    catch (Exception Ex)
+                        when (Ex is IOException
+                            or UnauthorizedAccessException
+                            or JsonException
+                            or ArgumentException)
+                    { }
+                    foreach (string Candidate in Candidates)
+                    {
+                        if (
+                            !string.Equals(
+                                Candidate,
+                                ActivePath,
+                                StringComparison.OrdinalIgnoreCase
+                            )
+                        )
+                        {
+                            TryDeleteFileAndEmptyDirectory(Candidate);
+                        }
+                    }
+                }
+                catch (Exception Ex)
+                    when (Ex is IOException or UnauthorizedAccessException or ArgumentException)
+                { }
+            }
+        }
+
         internal static string GetConfigPath()
         {
-            return Path.Combine(GetConfigDirectory(), "Workspace.json");
+            string DirectoryPath = GetConfigDirectory();
+            string ActivePath = Path.Combine(DirectoryPath, ConfigFileName);
+            if (File.Exists(ActivePath))
+            {
+                return ActivePath;
+            }
+            foreach (string Candidate in GetConfigMigrationCandidates(DirectoryPath))
+            {
+                if (File.Exists(Candidate))
+                {
+                    return Candidate;
+                }
+            }
+            return ActivePath;
         }
 
         internal static ServerSettings LoadOrCreate()
@@ -331,10 +548,7 @@ namespace OpenGate.Server.Configuration
                             Thread.Sleep(30);
                             continue;
                         }
-                        ContentsSnapshot = JsonSerializer.Serialize(
-                            CreatedSettings,
-                            CreateJSONOptions()
-                        );
+                        ContentsSnapshot = SerializeSettings(CreatedSettings);
                         return new SettingsLoadResult(
                             SettingsLoadStatus.Created,
                             CreatedSettings,
@@ -431,7 +645,7 @@ namespace OpenGate.Server.Configuration
                     {
                         return false;
                     }
-                    string Contents = JsonSerializer.Serialize(Settings, CreateJSONOptions());
+                    string Contents = SerializeSettings(Settings);
                     string TemporaryPath =
                         ConfigPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
                     try
@@ -507,11 +721,26 @@ namespace OpenGate.Server.Configuration
                             {
                                 return;
                             }
+                            string ContentsToWrite = EffectiveContents;
+                            try
+                            {
+                                ServerSettings ParsedSettings = ParseSettings(
+                                    EffectiveContents,
+                                    out _
+                                );
+                                ContentsToWrite = SerializeSettings(ParsedSettings);
+                            }
+                            catch (Exception Ex)
+                                when (Ex is JsonException
+                                    or IOException
+                                    or ArgumentException
+                                    or NotSupportedException)
+                            { }
                             if (
                                 !TryWriteContentsGuarded(
                                     Guard,
                                     ConfigPath,
-                                    EffectiveContents,
+                                    ContentsToWrite,
                                     out string JournalError,
                                     out _
                                 )
@@ -636,10 +865,7 @@ namespace OpenGate.Server.Configuration
                                 Ex.Message
                             );
                         }
-                        string IntendedContents = JsonSerializer.Serialize(
-                            UpdatedSettings,
-                            CreateJSONOptions()
-                        );
+                        string IntendedContents = SerializeSettings(UpdatedSettings);
                         PendingIntendedContents = IntendedContents;
                         string AttemptTransactionId = string.Empty;
                         try
@@ -788,10 +1014,7 @@ namespace OpenGate.Server.Configuration
                             );
                         }
                         ServerSettings RestrictiveSettings = CreateRestrictiveSettings();
-                        string IntendedContents = JsonSerializer.Serialize(
-                            RestrictiveSettings,
-                            CreateJSONOptions()
-                        );
+                        string IntendedContents = SerializeSettings(RestrictiveSettings);
                         string TemporaryPath =
                             ConfigPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
                         string? AttemptBackupPath = null;
@@ -1071,7 +1294,7 @@ namespace OpenGate.Server.Configuration
         private static bool IsOrphanedTemporaryConfigFile(string FilePath)
         {
             string FileName = Path.GetFileName(FilePath);
-            const string Prefix = "Workspace.json.";
+            const string Prefix = ConfigFileName + ".";
             if (!FileName.StartsWith(Prefix, StringComparison.Ordinal))
             {
                 return false;
@@ -1099,7 +1322,7 @@ namespace OpenGate.Server.Configuration
                     return false;
                 }
                 return Directory
-                    .EnumerateFiles(DirectoryPath, "Workspace.json.*")
+                    .EnumerateFiles(DirectoryPath, ConfigFileName + ".*")
                     .Any(IsOrphanedTemporaryConfigFile);
             }
             catch (Exception Ex)
@@ -1124,7 +1347,7 @@ namespace OpenGate.Server.Configuration
                 foreach (
                     string Candidate in Directory.EnumerateFiles(
                         DirectoryPath,
-                        "Workspace.json.*"
+                        ConfigFileName + ".*"
                     )
                 )
                 {
@@ -1754,7 +1977,17 @@ namespace OpenGate.Server.Configuration
         {
             try
             {
-                SettingsMutex ??= new Mutex(false, @"Local\OpenGate.SettingsSave");
+                if (SettingsMutex == null)
+                {
+                    try
+                    {
+                        SettingsMutex = new Mutex(false, @"Global\OpenGate.SettingsSave");
+                    }
+                    catch (UnauthorizedAccessException)
+                    {
+                        SettingsMutex = new Mutex(false, @"Local\OpenGate.SettingsSave");
+                    }
+                }
                 return SettingsMutex.WaitOne(TimeSpan.FromSeconds(5));
             }
             catch (AbandonedMutexException)
@@ -1995,6 +2228,41 @@ namespace OpenGate.Server.Configuration
                 },
                 Tools = new ToolSettings { ReadFile = false },
             };
+        }
+
+        private static string SerializeSettings(ServerSettings Settings)
+        {
+            string Json = JsonSerializer.Serialize(Settings, CreateJSONOptions());
+            return InsertBlankLinesBetweenTopLevelSections(Json);
+        }
+
+        // Configuration files are written with a blank line between
+        // top-level sections (Port, Limits, ReadFile, Tools, Auth) so
+        // the file stays scannable by eye. Top-level properties are
+        // exactly the lines indented by two spaces; nested lines use
+        // four or more.
+        private static string InsertBlankLinesBetweenTopLevelSections(string Json)
+        {
+            List<string> OutputLines = [];
+            bool SeenTopLevelProperty = false;
+            foreach (string Line in Json.Replace("\r\n", "\n").Split('\n'))
+            {
+                bool IsTopLevelProperty =
+                    Line.Length > 3
+                    && Line[0] == ' '
+                    && Line[1] == ' '
+                    && Line[2] == '"';
+                if (IsTopLevelProperty)
+                {
+                    if (SeenTopLevelProperty)
+                    {
+                        OutputLines.Add(string.Empty);
+                    }
+                    SeenTopLevelProperty = true;
+                }
+                OutputLines.Add(Line);
+            }
+            return string.Join(Environment.NewLine, OutputLines);
         }
 
         private static JsonSerializerOptions CreateJSONOptions()

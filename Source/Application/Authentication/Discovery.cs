@@ -41,7 +41,7 @@ namespace OpenGate.Authentication
                     "authorization_code",
                     "refresh_token",
                 },
-                ["scopes_supported"] = new[] { ReadScope, OpenIdScope },
+                ["scopes_supported"] = new[] { ReadScope, OpenIDScope },
                 ["code_challenge_methods_supported"] = new[] { "S256" },
                 ["token_endpoint_auth_methods_supported"] = new[]
                 {
@@ -52,7 +52,7 @@ namespace OpenGate.Authentication
             };
         }
 
-        private static Dictionary<string, object?> OpenIdConfigurationMetadata(HttpContext Context)
+        private static Dictionary<string, object?> OpenIDConfigurationMetadata(HttpContext Context)
         {
             string BaseUrl = GetPublicBaseUrl(Context);
             List<string> ClaimsSupported = ["sub"];
@@ -75,7 +75,7 @@ namespace OpenGate.Authentication
                     "authorization_code",
                     "refresh_token",
                 },
-                ["scopes_supported"] = new[] { OpenIdScope, ReadScope },
+                ["scopes_supported"] = new[] { OpenIDScope, ReadScope },
                 ["subject_types_supported"] = new[] { "public" },
                 ["id_token_signing_alg_values_supported"] = new[] { "RS256" },
                 ["claims_supported"] = ClaimsSupported,
@@ -133,7 +133,7 @@ namespace OpenGate.Authentication
             // the token endpoint when the openid scope is granted.
             App.MapGet(
                 "/.well-known/openid-configuration",
-                (HttpContext Context) => Results.Json(OpenIdConfigurationMetadata(Context))
+                (HttpContext Context) => Results.Json(OpenIDConfigurationMetadata(Context))
             );
             App.MapGet(
                 "/.well-known/jwks.json",

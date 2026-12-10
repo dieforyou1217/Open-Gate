@@ -287,7 +287,7 @@ namespace OpenGate.Authentication
                             && !string.IsNullOrEmpty(ScopeElement.GetString())
                                 ? ScopeElement.GetString()!
                                 : ReadScope;
-                        string ClientId = Guid.NewGuid().ToString("N");
+                        string ClientID = Guid.NewGuid().ToString("N");
                         string ClientSecret = NewToken();
                         string ClientSecretHash = HashSecret(ClientSecret);
                         // Registration only creates a PENDING client: it
@@ -300,19 +300,19 @@ namespace OpenGate.Authentication
                         lock (Service.TokenIssuanceLock)
                         {
                             Service.EnsurePendingLoaded();
-                            string? PreviousPendingId = Service.PendingClientId;
+                            string? PreviousPendingID = Service.PendingClientID;
                             string? PreviousPendingHash = Service.PendingClientSecretHash;
                             string[] PreviousPendingRedirects = Service.PendingRedirectUris;
                             string? PreviousPendingMethod = Service.PendingAuthMethod;
                             string[] PreviousPendingGrants = Service.PendingGrantTypes;
-                            Service.PendingClientId = ClientId;
+                            Service.PendingClientID = ClientID;
                             Service.PendingClientSecretHash = ClientSecretHash;
                             Service.PendingRedirectUris = [.. RedirectUris];
                             Service.PendingAuthMethod = EffectiveAuthMethod;
                             Service.PendingGrantTypes = [.. EffectiveGrants];
                             if (
                                 !Service.PersistPendingRegistration(
-                                    ClientId,
+                                    ClientID,
                                     ClientSecretHash,
                                     RedirectUris,
                                     EffectiveAuthMethod,
@@ -320,7 +320,7 @@ namespace OpenGate.Authentication
                                 )
                             )
                             {
-                                Service.PendingClientId = PreviousPendingId;
+                                Service.PendingClientID = PreviousPendingID;
                                 Service.PendingClientSecretHash = PreviousPendingHash;
                                 Service.PendingRedirectUris = PreviousPendingRedirects;
                                 Service.PendingAuthMethod = PreviousPendingMethod;
@@ -339,7 +339,7 @@ namespace OpenGate.Authentication
                         return Results.Json(
                             new Dictionary<string, object?>
                             {
-                                ["client_id"] = ClientId,
+                                ["client_id"] = ClientID,
                                 ["client_secret"] = ClientSecret,
                                 ["client_id_issued_at"] = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
                                 ["redirect_uris"] = RedirectUris,
@@ -360,7 +360,7 @@ namespace OpenGate.Authentication
                     // Reject unregistered clients and redirect URIs before
                     // rendering the consent form: codes must only ever be
                     // delivered to a URI the client actually registered.
-                    string GetClientId = Context.Request.Query["client_id"].ToString();
+                    string GetClientID = Context.Request.Query["client_id"].ToString();
                     string GetRedirectUri = Context.Request.Query[
                         "redirect_uri"
                     ].ToString();
@@ -368,10 +368,10 @@ namespace OpenGate.Authentication
                         "response_type"
                     ].ToString();
                     if (
-                        string.IsNullOrEmpty(GetClientId)
+                        string.IsNullOrEmpty(GetClientID)
                         || string.IsNullOrEmpty(GetRedirectUri)
                         || GetResponseType != "code"
-                        || !Service.IsRedirectUriRegistered(GetClientId, GetRedirectUri)
+                        || !Service.IsRedirectUriRegistered(GetClientID, GetRedirectUri)
                     )
                     {
                         return Results.Content(
@@ -418,14 +418,14 @@ namespace OpenGate.Authentication
                 async (HttpContext Context) =>
                 {
                     IFormCollection Form = await Context.Request.ReadFormAsync();
-                    string ClientId = Form["client_id"].ToString();
+                    string ClientID = Form["client_id"].ToString();
                     string RedirectUri = Form["redirect_uri"].ToString();
                     string State = Form["state"].ToString();
                     string ResponseType = Form["response_type"].ToString();
                     string CodeChallengeValue = Form["code_challenge"].ToString();
                     string CodeChallengeMethod = Form["code_challenge_method"].ToString();
                     if (
-                        string.IsNullOrEmpty(ClientId)
+                        string.IsNullOrEmpty(ClientID)
                         || !Uri.TryCreate(RedirectUri, UriKind.Absolute, out Uri? RedirectTarget)
                         || !(
                             RedirectTarget.Scheme == "https"
@@ -442,7 +442,7 @@ namespace OpenGate.Authentication
                             "S256",
                             StringComparison.Ordinal
                         )
-                        || !Service.IsRedirectUriRegistered(ClientId, RedirectUri)
+                        || !Service.IsRedirectUriRegistered(ClientID, RedirectUri)
                     )
                     {
                         return Results.Content(
@@ -465,13 +465,13 @@ namespace OpenGate.Authentication
                             AuthorizationPage(
                                 "<h1>Authorization failed</h1>"
                                 + "<p>Open-Gate configuration is unavailable, so authorization is refused. "
-                                + "Fix Workspace.json or restart Open-Gate, then try connecting again.</p>"
+                                + "Fix the Open-Gate configuration file or restart Open-Gate, then try connecting again.</p>"
                             ),
                             "text/html",
                             statusCode: 400
                         );
                     }
-                    if (Service.IsAuthorizeRateLimited(ClientId))
+                    if (Service.IsAuthorizeRateLimited(ClientID))
                     {
                         return Results.Content(
                             AuthorizationPage(
@@ -484,7 +484,7 @@ namespace OpenGate.Authentication
                     }
                     if (!Service.ValidateOwnerSecret(Form["owner_secret"].ToString()))
                     {
-                        Service.RecordFailedAuthorizeAttempt(ClientId);
+                        Service.RecordFailedAuthorizeAttempt(ClientID);
                         return Results.Content(
                             AuthorizationPage(
                                 "<h1>Authorization failed</h1>"
@@ -494,17 +494,18 @@ namespace OpenGate.Authentication
                             statusCode: 400
                         );
                     }
-                    Service.ClearFailedAuthorizeAttempts(ClientId);
+                    Service.ClearFailedAuthorizeAttempts(ClientID);
                     Service.EnsurePendingLoaded();
                     lock (Service.TokenIssuanceLock)
                     {
-                        bool IsPendingClient = Service.PendingClientId == ClientId;
+                        bool IsPendingClient = Service.PendingClientID == ClientID;
                         if (IsPendingClient)
                         {
                             // Owner approval activates the pending client
-                            // and revokes the previous client's tokens and
-                            // pending codes in the same durable update.
-                            if (!Service.ActivatePendingClient(ClientId))
+                            // as a registered client alongside any
+                            // previously approved clients; outstanding
+                            // authorization codes are cleared.
+                            if (!Service.ActivatePendingClient(ClientID))
                             {
                                 return Results.Content(
                                     AuthorizationPage(
@@ -517,14 +518,14 @@ namespace OpenGate.Authentication
                             }
                         }
                         else if (
-                            Service.IsPersistedActiveClient(ClientId)
-                            && Service.ResolveRegisteredAuthMethod(ClientId) == null
+                            Service.IsPersistedActiveClient(ClientID)
+                            && Service.ResolveRegisteredAuthMethod(ClientID) == null
                         )
                         {
                             // Legacy persisted client re-approved by the
                             // owner: establish method and grants explicitly
                             // instead of inheriting an unknown default.
-                            if (!Service.ActivateLegacyClient(ClientId))
+                            if (!Service.ActivateLegacyClient(ClientID))
                             {
                                 return Results.Content(
                                     AuthorizationPage(
@@ -536,7 +537,7 @@ namespace OpenGate.Authentication
                                 );
                             }
                         }
-                        string[]? ClientGrants = Service.ResolveRegisteredGrants(ClientId);
+                        string[]? ClientGrants = Service.ResolveRegisteredGrants(ClientID);
                         if (
                             ClientGrants == null
                             || !ClientGrants.Contains("authorization_code")
@@ -570,7 +571,7 @@ namespace OpenGate.Authentication
                     string Code = NewToken();
                     Service.Codes[Code] = new PendingCode
                     {
-                        ClientId = ClientId,
+                        ClientID = ClientID,
                         RedirectUri = RedirectUri,
                         CodeChallenge = CodeChallengeValue,
                         Scope = Form["scope"].ToString(),

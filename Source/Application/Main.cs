@@ -29,9 +29,19 @@ namespace OpenGate
                 );
                 return;
             }
-            // Single instance: a second launch must not spawn a rival
-            // server/tunnel (duplicate listeners, tunnel rate-limits).
-            Mutex SingleInstanceMutex = new(false, "OpenGate.SingleInstance");
+            // Single instance (machine-global where permitted): a second
+            // launch must not spawn a rival server/tunnel (duplicate
+            // listeners, tunnel rate-limits). Falls back to a
+            // session-scoped mutex if the global namespace is denied.
+            Mutex SingleInstanceMutex;
+            try
+            {
+                SingleInstanceMutex = new Mutex(false, @"Global\OpenGate.SingleInstance");
+            }
+            catch (UnauthorizedAccessException)
+            {
+                SingleInstanceMutex = new Mutex(false, "OpenGate.SingleInstance");
+            }
             bool HasSingleInstanceHandle;
             try
             {

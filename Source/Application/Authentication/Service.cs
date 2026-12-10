@@ -26,7 +26,7 @@ namespace OpenGate.Authentication
     {
         private sealed class PendingCode
         {
-            internal required string ClientId { get; init; }
+            internal required string ClientID { get; init; }
 
             internal required string RedirectUri { get; init; }
 
@@ -52,7 +52,7 @@ namespace OpenGate.Authentication
         // The single pending (not yet owner-approved) registration. It
         // has no MCP access until a successful browser authorization
         // activates it; mirrors the persisted Pending* config fields.
-        private string? PendingClientId;
+        private string? PendingClientID;
 
         private string? PendingClientSecretHash;
 
@@ -85,20 +85,20 @@ namespace OpenGate.Authentication
 
         internal const string ReadScope = "mcp:read";
 
-        internal const string OpenIdScope = "openid";
+        internal const string OpenIDScope = "openid";
 
         // Stable subject identifier returned by userinfo and id_tokens:
         // this gateway has exactly one principal (the owner who approves
         // clients in the browser), so the subject is constant.
         internal const string OwnerSubject = "open-gate-owner";
 
-        private const int IdTokenLifetimeSeconds = 3600;
+        private const int IDTokenLifetimeSeconds = 3600;
 
         private static readonly object SigningKeyLock = new();
 
         private static RSA? CachedSigningKey;
 
-        private static string? CachedSigningKeyId;
+        private static string? CachedSigningKeyID;
 
         private const int TokenLifetimeSeconds = 31536000;
 
@@ -151,7 +151,7 @@ namespace OpenGate.Authentication
                         Settings.Auth.OwnerSecretHash = EnvHash;
                         Settings.Auth.AccessTokenHash = null;
                         Settings.Auth.RefreshTokenHash = null;
-                        Settings.Auth.ClientId = null;
+                        Settings.Auth.ClientID = null;
                         Settings.Auth.Clients = [];
                         Settings.Auth.PreviousAccessTokenHash = null;
                         Settings.Auth.PreviousRefreshTokenHash = null;
@@ -215,7 +215,7 @@ namespace OpenGate.Authentication
                 Settings.Auth.OwnerSecretHash = Hash;
                 Settings.Auth.AccessTokenHash = null;
                 Settings.Auth.RefreshTokenHash = null;
-                Settings.Auth.ClientId = null;
+                Settings.Auth.ClientID = null;
                 Settings.Auth.Clients = [];
                 Settings.Auth.PreviousAccessTokenHash = null;
                 Settings.Auth.PreviousRefreshTokenHash = null;
@@ -379,7 +379,7 @@ namespace OpenGate.Authentication
             {
                 foreach (ClientRecord Record in Auth.Clients)
                 {
-                    if (string.Equals(Record.ClientId, Auth.ClientId, StringComparison.Ordinal))
+                    if (string.Equals(Record.ClientID, Auth.ClientID, StringComparison.Ordinal))
                     {
                         continue;
                     }
@@ -430,7 +430,7 @@ namespace OpenGate.Authentication
         }
 
         private bool IssueTokens(
-            string ClientId,
+            string ClientID,
             string GrantedScope,
             out string AccessToken,
             out string RefreshToken
@@ -455,7 +455,7 @@ namespace OpenGate.Authentication
                     Settings.Auth.AccessTokenIssuedAtUnixSeconds;
                 Settings.Auth.PreviousRefreshTokenHash = Settings.Auth.RefreshTokenHash;
                 Settings.Auth.PreviousTokenValidUntilUnixSeconds = GraceUntil;
-                Settings.Auth.ClientId = ClientId;
+                Settings.Auth.ClientID = ClientID;
                 Settings.Auth.GrantedScope = GrantedScope;
                 Settings.Auth.AccessTokenHash = NewAccessHash;
                 Settings.Auth.AccessTokenIssuedAtUnixSeconds = IssuedAt;
@@ -465,11 +465,11 @@ namespace OpenGate.Authentication
                 // fields above mirror this client as the most recent.
                 Settings.Auth.Clients ??= [];
                 ClientRecord? Record = Settings.Auth.Clients.FirstOrDefault(Entry =>
-                    string.Equals(Entry.ClientId, ClientId, StringComparison.Ordinal)
+                    string.Equals(Entry.ClientID, ClientID, StringComparison.Ordinal)
                 );
                 if (Record == null)
                 {
-                    Record = new ClientRecord { ClientId = ClientId };
+                    Record = new ClientRecord { ClientID = ClientID };
                     Settings.Auth.Clients.Add(Record);
                 }
                 Record.PreviousAccessTokenHash = Record.AccessTokenHash;
@@ -481,7 +481,7 @@ namespace OpenGate.Authentication
                 Record.AccessTokenIssuedAtUnixSeconds = IssuedAt;
                 Record.RefreshTokenHash = NewRefreshHash;
                 Record.GrantedScope = GrantedScope;
-                if (string.Equals(Settings.Auth.RegisteredClientId, ClientId, StringComparison.Ordinal))
+                if (string.Equals(Settings.Auth.RegisteredClientID, ClientID, StringComparison.Ordinal))
                 {
                     Record.ClientSecretHash = Settings.Auth.RegisteredClientSecretHash;
                     Record.RedirectUris = Settings.Auth.RegisteredRedirectUris != null
@@ -526,11 +526,11 @@ namespace OpenGate.Authentication
                 && TokenMatchesHash(Token, Auth.PreviousRefreshTokenHash);
         }
 
-        internal static bool ScopeIncludesOpenId(string? Scope)
+        internal static bool ScopeIncludesOpenID(string? Scope)
         {
             return !string.IsNullOrWhiteSpace(Scope)
                 && Scope.Split(' ', StringSplitOptions.RemoveEmptyEntries)
-                    .Contains(OpenIdScope);
+                    .Contains(OpenIDScope);
         }
 
         // The owner's email, when configured (environment override first,
@@ -567,13 +567,13 @@ namespace OpenGate.Authentication
                 SettingsLoadResult Loaded = SettingsLoader.LoadExistingDetailed();
                 if (
                     Loaded.IsUsable
-                    && !string.IsNullOrEmpty(Loaded.Settings!.Auth.IdTokenSigningKeyEncrypted)
+                    && !string.IsNullOrEmpty(Loaded.Settings!.Auth.IDTokenSigningKeyEncrypted)
                 )
                 {
                     try
                     {
                         string? DerBase64 = UnprotectSecret(
-                            Loaded.Settings.Auth.IdTokenSigningKeyEncrypted
+                            Loaded.Settings.Auth.IDTokenSigningKeyEncrypted
                         );
                         if (!string.IsNullOrEmpty(DerBase64))
                         {
@@ -583,7 +583,7 @@ namespace OpenGate.Authentication
                                 out _
                             );
                             CachedSigningKey = Imported;
-                            CachedSigningKeyId = ComputeSigningKeyId(Imported);
+                            CachedSigningKeyID = ComputeSigningKeyID(Imported);
                             return CachedSigningKey;
                         }
                     }
@@ -604,7 +604,7 @@ namespace OpenGate.Authentication
                     if (Encrypted != null)
                     {
                         SettingsUpdateResult Updated = SettingsLoader.UpdateSettings(Settings =>
-                            Settings.Auth.IdTokenSigningKeyEncrypted = Encrypted
+                            Settings.Auth.IDTokenSigningKeyEncrypted = Encrypted
                         );
                         if (Updated.Status != SettingsUpdateStatus.Updated)
                         {
@@ -622,12 +622,12 @@ namespace OpenGate.Authentication
                     );
                 }
                 CachedSigningKey = Generated;
-                CachedSigningKeyId = ComputeSigningKeyId(Generated);
+                CachedSigningKeyID = ComputeSigningKeyID(Generated);
                 return CachedSigningKey;
             }
         }
 
-        private static string ComputeSigningKeyId(RSA Key)
+        private static string ComputeSigningKeyID(RSA Key)
         {
             return Convert.ToHexStringLower(SHA256.HashData(Key.ExportSubjectPublicKeyInfo()))[..16];
         }
@@ -635,7 +635,7 @@ namespace OpenGate.Authentication
         internal static (string Kid, byte[] Modulus, byte[] Exponent)? GetSigningPublicKey()
         {
             RSA? Key = GetOrCreateSigningKey();
-            if (Key == null || CachedSigningKeyId == null)
+            if (Key == null || CachedSigningKeyID == null)
             {
                 return null;
             }
@@ -644,7 +644,7 @@ namespace OpenGate.Authentication
             {
                 return null;
             }
-            return (CachedSigningKeyId, Parameters.Modulus, Parameters.Exponent);
+            return (CachedSigningKeyID, Parameters.Modulus, Parameters.Exponent);
         }
 
         private static string Base64UrlEncode(byte[] Bytes)
@@ -652,10 +652,10 @@ namespace OpenGate.Authentication
             return Convert.ToBase64String(Bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
         }
 
-        internal static string? CreateIdToken(string ClientId, string Issuer, string? Nonce)
+        internal static string? CreateIDToken(string ClientID, string Issuer, string? Nonce)
         {
             RSA? Key = GetOrCreateSigningKey();
-            if (Key == null || CachedSigningKeyId == null)
+            if (Key == null || CachedSigningKeyID == null)
             {
                 return null;
             }
@@ -664,15 +664,15 @@ namespace OpenGate.Authentication
             {
                 ["alg"] = "RS256",
                 ["typ"] = "JWT",
-                ["kid"] = CachedSigningKeyId,
+                ["kid"] = CachedSigningKeyID,
             };
             Dictionary<string, object?> Claims = new()
             {
                 ["iss"] = Issuer,
                 ["sub"] = OwnerSubject,
-                ["aud"] = ClientId,
+                ["aud"] = ClientID,
                 ["iat"] = IssuedAt,
-                ["exp"] = IssuedAt + IdTokenLifetimeSeconds,
+                ["exp"] = IssuedAt + IDTokenLifetimeSeconds,
             };
             if (!string.IsNullOrWhiteSpace(Nonce))
             {
@@ -696,14 +696,14 @@ namespace OpenGate.Authentication
             return SigningInput + "." + Base64UrlEncode(Signature);
         }
 
-        private bool ValidateClientSecret(string? ClientId, string? ClientSecret)
+        private bool ValidateClientSecret(string? ClientID, string? ClientSecret)
         {
-            if (string.IsNullOrEmpty(ClientId) || string.IsNullOrEmpty(ClientSecret))
+            if (string.IsNullOrEmpty(ClientID) || string.IsNullOrEmpty(ClientSecret))
             {
                 return false;
             }
             if (
-                !ClientSecretHashes.TryGetValue(ClientId, out string? StoredHash)
+                !ClientSecretHashes.TryGetValue(ClientID, out string? StoredHash)
                 || string.IsNullOrEmpty(StoredHash)
             )
             {
@@ -714,25 +714,25 @@ namespace OpenGate.Authentication
                 if (
                     Loaded.IsUsable
                     && string.Equals(
-                        Loaded.Settings!.Auth.RegisteredClientId,
-                        ClientId,
+                        Loaded.Settings!.Auth.RegisteredClientID,
+                        ClientID,
                         StringComparison.Ordinal
                     )
                     && !string.IsNullOrEmpty(Loaded.Settings.Auth.RegisteredClientSecretHash)
                 )
                 {
                     StoredHash = Loaded.Settings.Auth.RegisteredClientSecretHash;
-                    ClientSecretHashes[ClientId] = StoredHash;
+                    ClientSecretHashes[ClientID] = StoredHash;
                 }
                 if (string.IsNullOrEmpty(StoredHash) && Loaded.IsUsable && Loaded.Settings!.Auth.Clients != null)
                 {
                     ClientRecord? Record = Loaded.Settings.Auth.Clients.FirstOrDefault(Entry =>
-                        string.Equals(Entry.ClientId, ClientId, StringComparison.Ordinal)
+                        string.Equals(Entry.ClientID, ClientID, StringComparison.Ordinal)
                     );
                     if (!string.IsNullOrEmpty(Record?.ClientSecretHash))
                     {
                         StoredHash = Record.ClientSecretHash;
-                        ClientSecretHashes[ClientId] = StoredHash;
+                        ClientSecretHashes[ClientID] = StoredHash;
                     }
                 }
                 if (string.IsNullOrEmpty(StoredHash))
@@ -753,9 +753,9 @@ namespace OpenGate.Authentication
             }
         }
 
-        internal string? ResolveRegisteredAuthMethod(string ClientId)
+        internal string? ResolveRegisteredAuthMethod(string ClientID)
         {
-            if (ClientAuthMethods.TryGetValue(ClientId, out string? Method))
+            if (ClientAuthMethods.TryGetValue(ClientID, out string? Method))
             {
                 return Method;
             }
@@ -763,8 +763,8 @@ namespace OpenGate.Authentication
             if (
                 Loaded.IsUsable
                 && string.Equals(
-                    Loaded.Settings!.Auth.RegisteredClientId,
-                    ClientId,
+                    Loaded.Settings!.Auth.RegisteredClientID,
+                    ClientID,
                     StringComparison.Ordinal
                 )
             )
@@ -777,18 +777,18 @@ namespace OpenGate.Authentication
                 string? Resolved = Loaded.Settings.Auth.RegisteredAuthMethod;
                 if (Resolved != null)
                 {
-                    ClientAuthMethods[ClientId] = Resolved;
+                    ClientAuthMethods[ClientID] = Resolved;
                 }
                 return Resolved;
             }
             if (Loaded.IsUsable && Loaded.Settings!.Auth.Clients != null)
             {
                 ClientRecord? Record = Loaded.Settings.Auth.Clients.FirstOrDefault(Entry =>
-                    string.Equals(Entry.ClientId, ClientId, StringComparison.Ordinal)
+                    string.Equals(Entry.ClientID, ClientID, StringComparison.Ordinal)
                 );
                 if (!string.IsNullOrEmpty(Record?.AuthMethod))
                 {
-                    ClientAuthMethods[ClientId] = Record.AuthMethod;
+                    ClientAuthMethods[ClientID] = Record.AuthMethod;
                     return Record.AuthMethod;
                 }
             }
@@ -801,7 +801,7 @@ namespace OpenGate.Authentication
         // public (none) clients must present their client_id and no
         // secret at all.
         internal bool AuthenticateClient(
-            string ExpectedClientId,
+            string ExpectedClientID,
             string? BasicId,
             string? BasicSecret,
             string? FormId,
@@ -810,7 +810,7 @@ namespace OpenGate.Authentication
         )
         {
             ErrorDescription = "Client authentication failed.";
-            string? Method = ResolveRegisteredAuthMethod(ExpectedClientId);
+            string? Method = ResolveRegisteredAuthMethod(ExpectedClientID);
             if (Method == null)
             {
                 // Unknown or revoked client, or a legacy registration
@@ -831,7 +831,7 @@ namespace OpenGate.Authentication
                     ErrorDescription = "Public client must not present a client secret.";
                     return false;
                 }
-                if (string.IsNullOrEmpty(FormId) || FormId != ExpectedClientId)
+                if (string.IsNullOrEmpty(FormId) || FormId != ExpectedClientID)
                 {
                     ErrorDescription = "Client identity missing or does not match.";
                     return false;
@@ -840,19 +840,19 @@ namespace OpenGate.Authentication
             }
             if (Method == "client_secret_basic")
             {
-                if (!HasBasic || HasPostSecret || BasicId != ExpectedClientId)
+                if (!HasBasic || HasPostSecret || BasicId != ExpectedClientID)
                 {
                     return false;
                 }
-                return ValidateClientSecret(ExpectedClientId, BasicSecret);
+                return ValidateClientSecret(ExpectedClientID, BasicSecret);
             }
             if (Method == "client_secret_post")
             {
-                if (HasBasic || !HasPostSecret || FormId != ExpectedClientId)
+                if (HasBasic || !HasPostSecret || FormId != ExpectedClientID)
                 {
                     return false;
                 }
-                return ValidateClientSecret(ExpectedClientId, FormSecret);
+                return ValidateClientSecret(ExpectedClientID, FormSecret);
             }
             return false;
         }
@@ -862,7 +862,7 @@ namespace OpenGate.Authentication
         // the currently active client until the owner approves it in
         // the browser authorization flow (PersistActivation).
         internal bool PersistPendingRegistration(
-            string ClientId,
+            string ClientID,
             string SecretHash,
             List<string> RedirectUris,
             string AuthMethod,
@@ -871,7 +871,7 @@ namespace OpenGate.Authentication
         {
             SettingsUpdateResult Updated = SettingsLoader.UpdateSettings(Settings =>
             {
-                Settings.Auth.PendingClientId = ClientId;
+                Settings.Auth.PendingClientID = ClientID;
                 Settings.Auth.PendingClientSecretHash = SecretHash;
                 Settings.Auth.PendingRedirectUris = [.. RedirectUris];
                 Settings.Auth.PendingAuthMethod = AuthMethod;
@@ -897,7 +897,7 @@ namespace OpenGate.Authentication
         // secret rotation clears every client. In-memory mirror state
         // is swapped by the caller only after this succeeds.
         internal bool PersistActivation(
-            string ClientId,
+            string ClientID,
             string SecretHash,
             List<string> RedirectUris,
             string AuthMethod,
@@ -906,17 +906,17 @@ namespace OpenGate.Authentication
         {
             SettingsUpdateResult Updated = SettingsLoader.UpdateSettings(Settings =>
             {
-                Settings.Auth.RegisteredClientId = ClientId;
+                Settings.Auth.RegisteredClientID = ClientID;
                 Settings.Auth.RegisteredClientSecretHash = SecretHash;
                 Settings.Auth.RegisteredRedirectUris = [.. RedirectUris];
                 Settings.Auth.RegisteredAuthMethod = AuthMethod;
                 Settings.Auth.RegisteredGrantTypes = [.. GrantTypes];
-                Settings.Auth.PendingClientId = null;
+                Settings.Auth.PendingClientID = null;
                 Settings.Auth.PendingClientSecretHash = null;
                 Settings.Auth.PendingRedirectUris = [];
                 Settings.Auth.PendingAuthMethod = null;
                 Settings.Auth.PendingGrantTypes = [];
-                Settings.Auth.ClientId = null;
+                Settings.Auth.ClientID = null;
                 Settings.Auth.AccessTokenHash = null;
                 Settings.Auth.AccessTokenIssuedAtUnixSeconds = null;
                 Settings.Auth.RefreshTokenHash = null;
@@ -926,11 +926,11 @@ namespace OpenGate.Authentication
                 Settings.Auth.PreviousTokenValidUntilUnixSeconds = null;
                 Settings.Auth.Clients ??= [];
                 ClientRecord? Record = Settings.Auth.Clients.FirstOrDefault(Entry =>
-                    string.Equals(Entry.ClientId, ClientId, StringComparison.Ordinal)
+                    string.Equals(Entry.ClientID, ClientID, StringComparison.Ordinal)
                 );
                 if (Record == null)
                 {
-                    Record = new ClientRecord { ClientId = ClientId };
+                    Record = new ClientRecord { ClientID = ClientID };
                     Settings.Auth.Clients.Add(Record);
                 }
                 Record.ClientSecretHash = SecretHash;
@@ -957,12 +957,12 @@ namespace OpenGate.Authentication
             SettingsLoadResult Loaded = SettingsLoader.LoadExistingDetailed();
             if (
                 !Loaded.IsUsable
-                || string.IsNullOrEmpty(Loaded.Settings!.Auth.RegisteredClientId)
+                || string.IsNullOrEmpty(Loaded.Settings!.Auth.RegisteredClientID)
             )
             {
                 return;
             }
-            string PersistedId = Loaded.Settings.Auth.RegisteredClientId;
+            string PersistedId = Loaded.Settings.Auth.RegisteredClientID;
             if (!string.IsNullOrEmpty(Loaded.Settings.Auth.RegisteredClientSecretHash))
             {
                 ClientSecretHashes[PersistedId] = Loaded.Settings.Auth.RegisteredClientSecretHash;
@@ -983,17 +983,17 @@ namespace OpenGate.Authentication
 
         internal void EnsurePendingLoaded()
         {
-            if (PendingClientId != null)
+            if (PendingClientID != null)
             {
                 return;
             }
             SettingsLoadResult Loaded = SettingsLoader.LoadExistingDetailed();
             if (
                 Loaded.IsUsable
-                && !string.IsNullOrEmpty(Loaded.Settings!.Auth.PendingClientId)
+                && !string.IsNullOrEmpty(Loaded.Settings!.Auth.PendingClientID)
             )
             {
-                PendingClientId = Loaded.Settings.Auth.PendingClientId;
+                PendingClientID = Loaded.Settings.Auth.PendingClientID;
                 PendingClientSecretHash = Loaded.Settings.Auth.PendingClientSecretHash;
                 PendingRedirectUris =
                     Loaded.Settings.Auth.PendingRedirectUris != null
@@ -1007,9 +1007,9 @@ namespace OpenGate.Authentication
             }
         }
 
-        internal string[]? ResolveRegisteredGrants(string ClientId)
+        internal string[]? ResolveRegisteredGrants(string ClientID)
         {
-            if (ClientGrantTypes.TryGetValue(ClientId, out string[]? Grants))
+            if (ClientGrantTypes.TryGetValue(ClientID, out string[]? Grants))
             {
                 return Grants;
             }
@@ -1017,39 +1017,39 @@ namespace OpenGate.Authentication
             if (
                 Loaded.IsUsable
                 && string.Equals(
-                    Loaded.Settings!.Auth.RegisteredClientId,
-                    ClientId,
+                    Loaded.Settings!.Auth.RegisteredClientID,
+                    ClientID,
                     StringComparison.Ordinal
                 )
                 && Loaded.Settings.Auth.RegisteredGrantTypes != null
             )
             {
                 Grants = [.. Loaded.Settings.Auth.RegisteredGrantTypes];
-                ClientGrantTypes[ClientId] = Grants;
+                ClientGrantTypes[ClientID] = Grants;
                 return Grants;
             }
             if (Loaded.IsUsable && Loaded.Settings!.Auth.Clients != null)
             {
                 ClientRecord? Record = Loaded.Settings.Auth.Clients.FirstOrDefault(Entry =>
-                    string.Equals(Entry.ClientId, ClientId, StringComparison.Ordinal)
+                    string.Equals(Entry.ClientID, ClientID, StringComparison.Ordinal)
                 );
                 if (Record?.GrantTypes != null)
                 {
                     Grants = [.. Record.GrantTypes];
-                    ClientGrantTypes[ClientId] = Grants;
+                    ClientGrantTypes[ClientID] = Grants;
                     return Grants;
                 }
             }
             return null;
         }
 
-        internal bool IsPersistedActiveClient(string ClientId)
+        internal bool IsPersistedActiveClient(string ClientID)
         {
             SettingsLoadResult Loaded = SettingsLoader.LoadExistingDetailed();
             return Loaded.IsUsable
                 && string.Equals(
-                    Loaded.Settings!.Auth.RegisteredClientId,
-                    ClientId,
+                    Loaded.Settings!.Auth.RegisteredClientID,
+                    ClientID,
                     StringComparison.Ordinal
                 );
         }
@@ -1060,10 +1060,10 @@ namespace OpenGate.Authentication
         // swaps the in-memory mirrors for this client and clears
         // outstanding authorization codes.
         // Caller must hold TokenIssuanceLock.
-        internal bool ActivatePendingClient(string ClientId)
+        internal bool ActivatePendingClient(string ClientID)
         {
             if (
-                PendingClientId != ClientId
+                PendingClientID != ClientID
                 || PendingClientSecretHash == null
                 || PendingAuthMethod == null
             )
@@ -1072,7 +1072,7 @@ namespace OpenGate.Authentication
             }
             if (
                 !PersistActivation(
-                    ClientId,
+                    ClientID,
                     PendingClientSecretHash,
                     [.. PendingRedirectUris],
                     PendingAuthMethod,
@@ -1082,11 +1082,11 @@ namespace OpenGate.Authentication
             {
                 return false;
             }
-            ClientSecretHashes[ClientId] = PendingClientSecretHash;
-            ClientRedirectUris[ClientId] = PendingRedirectUris;
-            ClientAuthMethods[ClientId] = PendingAuthMethod;
-            ClientGrantTypes[ClientId] = PendingGrantTypes;
-            PendingClientId = null;
+            ClientSecretHashes[ClientID] = PendingClientSecretHash;
+            ClientRedirectUris[ClientID] = PendingRedirectUris;
+            ClientAuthMethods[ClientID] = PendingAuthMethod;
+            ClientGrantTypes[ClientID] = PendingGrantTypes;
+            PendingClientID = null;
             PendingClientSecretHash = null;
             PendingRedirectUris = [];
             PendingAuthMethod = null;
@@ -1100,11 +1100,11 @@ namespace OpenGate.Authentication
         // approves it again in the browser. Tokens are preserved (the
         // same client continues); token expiry migration still applies
         // through the refresh grant.
-        internal bool ActivateLegacyClient(string ClientId)
+        internal bool ActivateLegacyClient(string ClientID)
         {
             SettingsUpdateResult Updated = SettingsLoader.UpdateSettings(Settings =>
             {
-                if (Settings.Auth.RegisteredClientId == ClientId)
+                if (Settings.Auth.RegisteredClientID == ClientID)
                 {
                     Settings.Auth.RegisteredAuthMethod = "none";
                     Settings.Auth.RegisteredGrantTypes =
@@ -1122,19 +1122,19 @@ namespace OpenGate.Authentication
                 );
                 return false;
             }
-            ClientAuthMethods[ClientId] = "none";
-            ClientGrantTypes[ClientId] = ["authorization_code", "refresh_token"];
+            ClientAuthMethods[ClientID] = "none";
+            ClientGrantTypes[ClientID] = ["authorization_code", "refresh_token"];
             return true;
         }
 
-        private bool TryGetRegisteredRedirectUris(string ClientId, out string[]? RedirectUris)
+        private bool TryGetRegisteredRedirectUris(string ClientID, out string[]? RedirectUris)
         {
-            if (ClientRedirectUris.TryGetValue(ClientId, out RedirectUris))
+            if (ClientRedirectUris.TryGetValue(ClientID, out RedirectUris))
             {
                 return true;
             }
             EnsurePendingLoaded();
-            if (PendingClientId == ClientId)
+            if (PendingClientID == ClientID)
             {
                 RedirectUris = PendingRedirectUris;
                 return true;
@@ -1143,26 +1143,26 @@ namespace OpenGate.Authentication
             if (
                 Loaded.IsUsable
                 && string.Equals(
-                    Loaded.Settings!.Auth.RegisteredClientId,
-                    ClientId,
+                    Loaded.Settings!.Auth.RegisteredClientID,
+                    ClientID,
                     StringComparison.Ordinal
                 )
                 && Loaded.Settings.Auth.RegisteredRedirectUris != null
             )
             {
                 RedirectUris = [.. Loaded.Settings.Auth.RegisteredRedirectUris];
-                ClientRedirectUris[ClientId] = RedirectUris;
+                ClientRedirectUris[ClientID] = RedirectUris;
                 if (!string.IsNullOrEmpty(Loaded.Settings.Auth.RegisteredClientSecretHash))
                 {
                     ClientSecretHashes.TryAdd(
-                        ClientId,
+                        ClientID,
                         Loaded.Settings.Auth.RegisteredClientSecretHash
                     );
                 }
                 if (!string.IsNullOrEmpty(Loaded.Settings.Auth.RegisteredAuthMethod))
                 {
                     ClientAuthMethods.TryAdd(
-                        ClientId,
+                        ClientID,
                         Loaded.Settings.Auth.RegisteredAuthMethod
                     );
                 }
@@ -1171,14 +1171,14 @@ namespace OpenGate.Authentication
             if (
                 Loaded.IsUsable
                 && string.Equals(
-                    Loaded.Settings!.Auth.PendingClientId,
-                    ClientId,
+                    Loaded.Settings!.Auth.PendingClientID,
+                    ClientID,
                     StringComparison.Ordinal
                 )
                 && Loaded.Settings.Auth.PendingRedirectUris != null
             )
             {
-                PendingClientId = ClientId;
+                PendingClientID = ClientID;
                 PendingClientSecretHash = Loaded.Settings.Auth.PendingClientSecretHash;
                 PendingRedirectUris = [.. Loaded.Settings.Auth.PendingRedirectUris];
                 PendingAuthMethod = Loaded.Settings.Auth.PendingAuthMethod;
@@ -1192,23 +1192,23 @@ namespace OpenGate.Authentication
             if (Loaded.IsUsable && Loaded.Settings!.Auth.Clients != null)
             {
                 ClientRecord? Record = Loaded.Settings.Auth.Clients.FirstOrDefault(Entry =>
-                    string.Equals(Entry.ClientId, ClientId, StringComparison.Ordinal)
+                    string.Equals(Entry.ClientID, ClientID, StringComparison.Ordinal)
                 );
                 if (Record?.RedirectUris != null)
                 {
                     RedirectUris = [.. Record.RedirectUris];
-                    ClientRedirectUris[ClientId] = RedirectUris;
+                    ClientRedirectUris[ClientID] = RedirectUris;
                     if (!string.IsNullOrEmpty(Record.ClientSecretHash))
                     {
-                        ClientSecretHashes.TryAdd(ClientId, Record.ClientSecretHash);
+                        ClientSecretHashes.TryAdd(ClientID, Record.ClientSecretHash);
                     }
                     if (!string.IsNullOrEmpty(Record.AuthMethod))
                     {
-                        ClientAuthMethods.TryAdd(ClientId, Record.AuthMethod);
+                        ClientAuthMethods.TryAdd(ClientID, Record.AuthMethod);
                     }
                     if (Record.GrantTypes != null)
                     {
-                        ClientGrantTypes.TryAdd(ClientId, [.. Record.GrantTypes]);
+                        ClientGrantTypes.TryAdd(ClientID, [.. Record.GrantTypes]);
                     }
                     return true;
                 }
@@ -1217,9 +1217,9 @@ namespace OpenGate.Authentication
             return false;
         }
 
-        internal bool IsRedirectUriRegistered(string ClientId, string RedirectUri)
+        internal bool IsRedirectUriRegistered(string ClientID, string RedirectUri)
         {
-            return TryGetRegisteredRedirectUris(ClientId, out string[]? Registered)
+            return TryGetRegisteredRedirectUris(ClientID, out string[]? Registered)
                 && Registered!.Any(Entry => RedirectMatches(Entry, RedirectUri));
         }
 
@@ -1265,7 +1265,7 @@ namespace OpenGate.Authentication
             return Host is "localhost" or "127.0.0.1" or "::1";
         }
 
-        internal bool IsAuthorizeRateLimited(string ClientId)
+        internal bool IsAuthorizeRateLimited(string ClientID)
         {
             lock (AuthorizeAttemptLock)
             {
@@ -1279,7 +1279,7 @@ namespace OpenGate.Authentication
                 }
                 if (
                     !FailedAuthorizeAttemptsByClient.TryGetValue(
-                        ClientId,
+                        ClientID,
                         out Queue<DateTime>? Queue
                     )
                 )
@@ -1289,16 +1289,16 @@ namespace OpenGate.Authentication
                 PruneFailedAuthorizeAttempts(Queue);
                 if (Queue.Count == 0)
                 {
-                    FailedAuthorizeAttemptsByClient.Remove(ClientId);
+                    FailedAuthorizeAttemptsByClient.Remove(ClientID);
                     return false;
                 }
                 return Queue.Count >= MaxFailedAuthorizeAttempts;
             }
         }
 
-        internal void RecordFailedAuthorizeAttempt(string ClientId)
+        internal void RecordFailedAuthorizeAttempt(string ClientID)
         {
-            if (string.IsNullOrEmpty(ClientId))
+            if (string.IsNullOrEmpty(ClientID))
             {
                 return;
             }
@@ -1306,13 +1306,13 @@ namespace OpenGate.Authentication
             {
                 if (
                     !FailedAuthorizeAttemptsByClient.TryGetValue(
-                        ClientId,
+                        ClientID,
                         out Queue<DateTime>? Queue
                     )
                 )
                 {
                     Queue = new Queue<DateTime>();
-                    FailedAuthorizeAttemptsByClient[ClientId] = Queue;
+                    FailedAuthorizeAttemptsByClient[ClientID] = Queue;
                 }
                 PruneFailedAuthorizeAttempts(Queue);
                 Queue.Enqueue(DateTime.UtcNow);
@@ -1365,11 +1365,11 @@ namespace OpenGate.Authentication
             }
         }
 
-        internal void ClearFailedAuthorizeAttempts(string ClientId)
+        internal void ClearFailedAuthorizeAttempts(string ClientID)
         {
             lock (AuthorizeAttemptLock)
             {
-                FailedAuthorizeAttemptsByClient.Remove(ClientId);
+                FailedAuthorizeAttemptsByClient.Remove(ClientID);
             }
         }
 
