@@ -417,13 +417,10 @@ namespace OpenGate.Authentication
                     string Html = AuthorizationPage(
                         "<h1>Open-Gate authorization</h1>"
                         + "<p>The client below is asking for access to this Open-Gate server. "
-                        + "Check the client, redirect destination, and scope before entering your "
-                        + "owner secret — approval sends an authorization code to that redirect "
-                        + "address.</p>"
+                        + "Check the client and scope before entering your "
+                        + "owner secret — approval sends an authorization code to the client.</p>"
                         + "<p>Client: <strong>"
                         + HtmlEncodeText(GetClientID)
-                        + "</strong><br>Redirect: <strong>"
-                        + HtmlEncodeText(GetRedirectUri)
                         + "</strong><br>Scope: <strong>"
                         + HtmlEncodeText(
                             string.IsNullOrWhiteSpace(Context.Request.Query["scope"].ToString())
