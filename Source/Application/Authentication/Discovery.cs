@@ -1,18 +1,79 @@
+using System.Globalization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using OpenGate.Server.Configuration;
 
 namespace OpenGate.Authentication
 {
     internal sealed partial class Service
     {
+        // True when the request shows any sign of having been proxied.
+        // Tailscale Funnel always adds X-Forwarded-For/Proto (and its
+        // own Tailscale-* headers) and preserves a client-supplied
+        // Host header verbatim — verified live: a spoofed
+        // `Host: localhost` through the Funnel otherwise inherited
+        // same-machine loopback trust with no credential at all.
+        // Direct local clients send none of these headers.
+        internal static bool HasForwardingHeaders(HttpContext Context)
+        {
+            return Context.Request.Headers.ContainsKey("X-Forwarded-For")
+                || Context.Request.Headers.ContainsKey("X-Forwarded-Host")
+                || Context.Request.Headers.ContainsKey("X-Forwarded-Proto")
+                || Context.Request.Headers.ContainsKey("Forwarded")
+                || Context.Request.Headers.ContainsKey("Tailscale-Headers-Info");
+        }
+
+        // Same-machine loopback trust requires all three: a loopback
+        // Host name, an actual loopback connection peer, and no
+        // forwarding headers. Funnel-forwarded traffic arrives over a
+        // loopback socket too, so the forwarding-header absence is
+        // what separates a direct local client from a proxied remote
+        // one; a local reverse proxy that adds forwarding headers
+        // therefore (deliberately) loses unauthenticated trust and
+        // must present a bearer token like any remote caller.
+        internal static bool IsTrustedLoopbackRequest(HttpContext Context, string HostName)
+        {
+            return (HostName is "localhost" or "127.0.0.1" or "::1")
+                && Context.Connection.RemoteIpAddress is { } RemoteAddress
+                && System.Net.IPAddress.IsLoopback(RemoteAddress)
+                && !HasForwardingHeaders(Context);
+        }
+
         private static string GetPublicBaseUrl(HttpContext Context)
         {
             string Host = Context.Request.Host.Value ?? string.Empty;
-            string HostName = Context.Request.Host.Host;
-            string Scheme = HostName.EndsWith(".ts.net", StringComparison.OrdinalIgnoreCase)
-                ? "https"
-                : Context.Request.Scheme;
-            return Scheme + "://" + Host;
+            string HostName = Context.Request.Host.Host.Trim('[', ']');
+            // The Host header is client-controlled and must never be
+            // reflected into discovery metadata (issuer/resource URLs)
+            // unless it names an origin this server is actually known
+            // by: loopback, or this node's exact Tailscale Funnel
+            // hostname. A *.ts.net suffix check is not sufficient —
+            // any Tailscale user can own a <name>.ts.net subdomain.
+            // Anything else falls back to the loopback origin below, so
+            // a forged Host header can neither poison the issuer nor
+            // redirect clients to an attacker-chosen origin. (The web
+            // host additionally restricts accepted hosts via the
+            // AllowedHosts setting in Main.cs; this is the second line
+            // of defense if a request still reaches a handler.)
+            if (IsTrustedLoopbackRequest(Context, HostName))
+            {
+                return Context.Request.Scheme + "://" + Host;
+            }
+            string? PinnedFunnelHostName = OpenGate.Tunnel.Host.ResolvePinnedFunnelHostName();
+            if (
+                PinnedFunnelHostName != null
+                && string.Equals(HostName, PinnedFunnelHostName, StringComparison.OrdinalIgnoreCase)
+            )
+            {
+                return "https://" + Host;
+            }
+            int Port = 8010;
+            SettingsLoadResult Loaded = SettingsLoader.LoadExistingDetailed();
+            if (Loaded.Settings != null)
+            {
+                Port = Loaded.Settings.Port;
+            }
+            return "http://127.0.0.1:" + Port.ToString(CultureInfo.InvariantCulture);
         }
 
         private static Dictionary<string, object?> ProtectedResourceMetadata(HttpContext Context)
@@ -150,7 +211,10 @@ namespace OpenGate.Authentication
                         && Authorization.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)
                             ? Authorization["Bearer ".Length..].Trim()
                             : null;
-                    if (string.IsNullOrEmpty(Token) || !Service.ValidateAccessToken(Token))
+                    if (
+                        string.IsNullOrEmpty(Token)
+                        || !Service.TryGetTokenGrantedScope(Token, out string TokenScope)
+                    )
                     {
                         return Results.Json(
                             new Dictionary<string, object?>
@@ -159,6 +223,21 @@ namespace OpenGate.Authentication
                                 ["error_description"] = "Access token is invalid or expired.",
                             },
                             statusCode: 401
+                        );
+                    }
+                    if (!Service.ScopeIncludesOpenID(TokenScope))
+                    {
+                        // The email/subject claims belong to the openid
+                        // scope: a token granted only mcp:read must not
+                        // be able to read the owner's identity claims.
+                        return Results.Json(
+                            new Dictionary<string, object?>
+                            {
+                                ["error"] = "insufficient_scope",
+                                ["error_description"] =
+                                    "This access token was not granted the openid scope.",
+                            },
+                            statusCode: 403
                         );
                     }
                     Dictionary<string, object?> Claims = new() { ["sub"] = OwnerSubject };

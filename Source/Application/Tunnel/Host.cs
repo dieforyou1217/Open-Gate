@@ -92,7 +92,7 @@ namespace OpenGate.Tunnel
                     DnsName = DnsElement.GetString();
                 }
             }
-            catch (JsonException) { }
+            catch (Exception Ex) when (Ex is JsonException or InvalidOperationException) { }
 
             TimeSpan FunnelTimeout = Remaining();
             if (FunnelTimeout <= TimeSpan.Zero)
@@ -375,6 +375,81 @@ namespace OpenGate.Tunnel
             return Text.Length <= MaxLength ? Text : Text[..MaxLength] + "...";
         }
 
+        private static readonly Lock PinnedHostNameLock = new();
+
+        private static string? CachedPinnedHostName;
+
+        private static DateTime PinnedResolutionLastFailureUtc;
+
+        // The exact Tailscale Funnel hostname for this node — its stable
+        // <machine>.<tailnet>.ts.net DNS name from `tailscale status` —
+        // resolved once per process and cached on success. Host
+        // validation pins to this exact name; trusting any *.ts.net
+        // suffix would equally trust every other Tailscale user's
+        // subdomain. Returns null when Tailscale is unavailable or the
+        // node name cannot be determined (callers then accept only
+        // loopback hosts); failures are negatively cached for 30
+        // seconds so request threads cannot queue behind repeated
+        // 5-second subprocess waits, and a later call can succeed once
+        // Tailscale is running.
+        internal static string? ResolvePinnedFunnelHostName()
+        {
+            lock (PinnedHostNameLock)
+            {
+                if (CachedPinnedHostName != null)
+                {
+                    return CachedPinnedHostName;
+                }
+                if (
+                    PinnedResolutionLastFailureUtc != default
+                    && DateTime.UtcNow - PinnedResolutionLastFailureUtc
+                        < TimeSpan.FromSeconds(30L)
+                )
+                {
+                    return null;
+                }
+                try
+                {
+                    (int ExitCode, string Stdout, _) = RunTailscaleAsync(
+                        ["status", "--json"],
+                        TimeSpan.FromSeconds(5L),
+                        CancellationToken.None
+                    ).GetAwaiter().GetResult();
+                    if (ExitCode != 0)
+                    {
+                        PinnedResolutionLastFailureUtc = DateTime.UtcNow;
+                        return null;
+                    }
+                    using JsonDocument Document = JsonDocument.Parse(Stdout);
+                    if (
+                        Document.RootElement.TryGetProperty("Self", out JsonElement Self)
+                        && Self.TryGetProperty("DNSName", out JsonElement DnsElement)
+                    )
+                    {
+                        string? DnsName = DnsElement.GetString()?.TrimEnd('.');
+                        if (
+                            !string.IsNullOrWhiteSpace(DnsName)
+                            && DnsName.Contains('.')
+                            && DnsName.All(Character =>
+                                char.IsAsciiLetterOrDigit(Character)
+                                || Character is '-' or '.' or '_'
+                            )
+                        )
+                        {
+                            CachedPinnedHostName = DnsName.ToLowerInvariant();
+                            return CachedPinnedHostName;
+                        }
+                    }
+                }
+                catch (Exception)
+                {
+                    PinnedResolutionLastFailureUtc = DateTime.UtcNow;
+                }
+                PinnedResolutionLastFailureUtc = DateTime.UtcNow;
+                return null;
+            }
+        }
+
         private static string? ResolveTailscalePath()
         {
             string? OverridePath = Environment.GetEnvironmentVariable(
@@ -453,7 +528,19 @@ namespace OpenGate.Tunnel
                     _ = CloseHandle(JobHandle);
                     return;
                 }
-                ActiveTunnelJobHandle = JobHandle;
+                // Replace any previous job handle atomically and close
+                // it: a superseded tracked CLI (e.g. an earlier start
+                // still awaiting approval) loses its kill-on-close
+                // protection together with its process instead of
+                // leaking the handle.
+                nint PreviousJobHandle = Interlocked.Exchange(
+                    ref ActiveTunnelJobHandle,
+                    JobHandle
+                );
+                if (PreviousJobHandle != 0 && PreviousJobHandle != JobHandle)
+                {
+                    _ = CloseHandle(PreviousJobHandle);
+                }
             }
             catch (Exception) { }
         }
@@ -684,8 +771,8 @@ namespace OpenGate.Tunnel
                 if (ReferenceEquals(ActiveTunnelProcess, Process))
                 {
                     ActiveTunnelProcess = null;
+                    CloseActiveTunnelJob();
                 }
-                CloseActiveTunnelJob();
                 await Task.Delay(250);
                 throw;
             }
@@ -699,8 +786,8 @@ namespace OpenGate.Tunnel
                 if (ReferenceEquals(ActiveTunnelProcess, Process))
                 {
                     ActiveTunnelProcess = null;
+                    CloseActiveTunnelJob();
                 }
-                CloseActiveTunnelJob();
                 await Task.Delay(250);
                 string PartialOutput = (Snapshot(StdoutBuilder) + " " + Snapshot(StderrBuilder))
                     .Trim();
@@ -722,12 +809,30 @@ namespace OpenGate.Tunnel
                         + ApprovalHint
                 );
             }
-            await Task.Delay(100);
+            // Let async output readers drain the final lines instead
+            // of sampling after an arbitrary fixed delay that can
+            // truncate status JSON or the Funnel URL under load.
+            string PreviousStdout = Snapshot(StdoutBuilder);
+            string PreviousStderr = Snapshot(StderrBuilder);
+            for (int DrainAttempt = 0; DrainAttempt < 40; DrainAttempt++)
+            {
+                await Task.Delay(50);
+                string CurrentStdout = Snapshot(StdoutBuilder);
+                string CurrentStderr = Snapshot(StderrBuilder);
+                if (
+                    CurrentStdout == PreviousStdout && CurrentStderr == PreviousStderr
+                )
+                {
+                    break;
+                }
+                PreviousStdout = CurrentStdout;
+                PreviousStderr = CurrentStderr;
+            }
             if (ReferenceEquals(ActiveTunnelProcess, Process))
             {
                 ActiveTunnelProcess = null;
+                CloseActiveTunnelJob();
             }
-            CloseActiveTunnelJob();
             return (Process.ExitCode, Snapshot(StdoutBuilder), Snapshot(StderrBuilder));
         }
     }

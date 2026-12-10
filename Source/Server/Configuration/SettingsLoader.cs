@@ -253,6 +253,7 @@ namespace OpenGate.Server.Configuration
                     }
                     File.Move(TempPath, ActivePath, overwrite: false);
                     FlushConfigDirectoryDurable(ActivePath);
+                    bool MigratedUsable = false;
                     try
                     {
                         string MigratedContents = File.ReadAllText(ActivePath);
@@ -260,6 +261,7 @@ namespace OpenGate.Server.Configuration
                             MigratedContents,
                             out _
                         );
+                        MigratedUsable = true;
                         string CanonicalContents = SerializeSettings(ParsedSettings);
                         if (
                             !string.Equals(
@@ -300,17 +302,24 @@ namespace OpenGate.Server.Configuration
                             or JsonException
                             or ArgumentException)
                     { }
-                    foreach (string Candidate in Candidates)
+                    // Legacy sources are deleted only when the migrated
+                    // copy demonstrably parses; deleting them after a
+                    // failed parse would destroy the only recoverable
+                    // originals and leave an invalid authoritative file.
+                    if (MigratedUsable)
                     {
-                        if (
-                            !string.Equals(
-                                Candidate,
-                                ActivePath,
-                                StringComparison.OrdinalIgnoreCase
-                            )
-                        )
+                        foreach (string Candidate in Candidates)
                         {
-                            TryDeleteFileAndEmptyDirectory(Candidate);
+                            if (
+                                !string.Equals(
+                                    Candidate,
+                                    ActivePath,
+                                    StringComparison.OrdinalIgnoreCase
+                                )
+                            )
+                            {
+                                TryDeleteFileAndEmptyDirectory(Candidate);
+                            }
                         }
                     }
                 }
@@ -1245,6 +1254,11 @@ namespace OpenGate.Server.Configuration
                 using StreamWriter Writer = new(TemporaryStream);
                 Writer.Write(Contents);
                 Writer.Flush();
+                // StreamWriter.Flush only reaches the OS; force the
+                // file data durable before the temp file is moved into
+                // place, so a crash cannot leave an empty/partial
+                // Configuration.json behind a surviving directory entry.
+                TemporaryStream.Flush(flushToDisk: true);
             }
         }
 
@@ -1370,6 +1384,219 @@ namespace OpenGate.Server.Configuration
             { }
         }
 
+        private static string GetJournalKeyPath(string ConfigPath)
+        {
+            return ConfigPath + ".journalkey";
+        }
+
+        // DPAPI (CurrentUser) byte[] helpers mirroring the owner-secret
+        // protection in Authentication/Service.cs, which keeps its own
+        // private P/Invokes. System.Security.Cryptography.ProtectedData
+        // is not referenced by this project.
+        private const uint CryptProtectUiForbidden = 0x00000001;
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct DataBlob
+        {
+            public uint CbData;
+            public nint PbData;
+        }
+
+        private static byte[]? DpapiProtect(byte[] PlainBytes)
+        {
+            nint PlainPtr = Marshal.AllocHGlobal(PlainBytes.Length);
+            try
+            {
+                Marshal.Copy(PlainBytes, 0, PlainPtr, PlainBytes.Length);
+                DataBlob Input = new() { CbData = (uint)PlainBytes.Length, PbData = PlainPtr };
+                if (
+                    !CryptProtectData(
+                        ref Input,
+                        nint.Zero,
+                        nint.Zero,
+                        nint.Zero,
+                        nint.Zero,
+                        CryptProtectUiForbidden,
+                        out DataBlob Output
+                    )
+                )
+                {
+                    return null;
+                }
+                try
+                {
+                    byte[] Buffer = new byte[Output.CbData];
+                    Marshal.Copy(Output.PbData, Buffer, 0, Buffer.Length);
+                    return Buffer;
+                }
+                finally
+                {
+                    _ = LocalFree(Output.PbData);
+                }
+            }
+            catch (Exception)
+            {
+                return null;
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(PlainPtr);
+            }
+        }
+
+        private static byte[]? DpapiUnprotect(byte[] ProtectedBytes)
+        {
+            nint ProtectedPtr = Marshal.AllocHGlobal(ProtectedBytes.Length);
+            try
+            {
+                Marshal.Copy(ProtectedBytes, 0, ProtectedPtr, ProtectedBytes.Length);
+                DataBlob Input =
+                    new() { CbData = (uint)ProtectedBytes.Length, PbData = ProtectedPtr };
+                if (
+                    !CryptUnprotectData(
+                        ref Input,
+                        nint.Zero,
+                        nint.Zero,
+                        nint.Zero,
+                        nint.Zero,
+                        CryptProtectUiForbidden,
+                        out DataBlob Output
+                    )
+                )
+                {
+                    return null;
+                }
+                try
+                {
+                    byte[] Buffer = new byte[Output.CbData];
+                    Marshal.Copy(Output.PbData, Buffer, 0, Buffer.Length);
+                    return Buffer;
+                }
+                finally
+                {
+                    _ = LocalFree(Output.PbData);
+                }
+            }
+            catch (Exception)
+            {
+                return null;
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(ProtectedPtr);
+            }
+        }
+
+        [LibraryImport("crypt32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static partial bool CryptProtectData(
+            ref DataBlob PDataIn,
+            nint SzDataDescr,
+            nint POptionalEntropy,
+            nint PvReserved,
+            nint PPromptStruct,
+            uint DFlags,
+            out DataBlob PDataOut
+        );
+
+        [LibraryImport("crypt32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static partial bool CryptUnprotectData(
+            ref DataBlob PDataIn,
+            nint SzDataDescr,
+            nint POptionalEntropy,
+            nint PvReserved,
+            nint PPromptStruct,
+            uint DFlags,
+            out DataBlob PDataOut
+        );
+
+        [LibraryImport("kernel32.dll")]
+        private static partial nint LocalFree(nint HMem);
+
+        // Loads the DPAPI-protected journal HMAC key (CurrentUser):
+        // journal integrity is keyed, not a bare SHA-256 anyone who can
+        // create files in this directory could forge. Returns null when
+        // the key is missing, unreadable, or not decryptable by this
+        // user — callers then refuse the journal (fail closed).
+        private static byte[]? LoadJournalKey(string ConfigPath)
+        {
+            try
+            {
+                string KeyPath = GetJournalKeyPath(ConfigPath);
+                if (!File.Exists(KeyPath))
+                {
+                    return null;
+                }
+                byte[]? Key = DpapiUnprotect(File.ReadAllBytes(KeyPath));
+                return Key != null && Key.Length == 32 ? Key : null;
+            }
+            catch (Exception)
+            {
+                return null;
+            }
+        }
+
+        private static byte[]? GetOrCreateJournalKey(string ConfigPath)
+        {
+            byte[]? Existing = LoadJournalKey(ConfigPath);
+            if (Existing != null)
+            {
+                return Existing;
+            }
+            try
+            {
+                string KeyPath = GetJournalKeyPath(ConfigPath);
+                byte[] NewKey = RandomNumberGenerator.GetBytes(32);
+                byte[]? ProtectedNew = DpapiProtect(NewKey);
+                if (ProtectedNew == null)
+                {
+                    return null;
+                }
+                string TempPath = KeyPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                try
+                {
+                    using FileStream Stream = new(
+                        TempPath,
+                        FileMode.CreateNew,
+                        FileAccess.Write,
+                        FileShare.None
+                    );
+                    Stream.Write(ProtectedNew, 0, ProtectedNew.Length);
+                    Stream.Flush(flushToDisk: true);
+                }
+                catch (Exception)
+                {
+                    try
+                    {
+                        File.Delete(TempPath);
+                    }
+                    catch (Exception) { }
+                    throw;
+                }
+                try
+                {
+                    File.Move(TempPath, KeyPath, overwrite: false);
+                }
+                catch (IOException)
+                {
+                    // Lost a creation race: another process installed
+                    // its key first; clean up and load theirs below.
+                    try
+                    {
+                        File.Delete(TempPath);
+                    }
+                    catch (Exception) { }
+                }
+                FlushConfigDirectoryDurable(ConfigPath);
+                return LoadJournalKey(ConfigPath);
+            }
+            catch (Exception)
+            {
+                return null;
+            }
+        }
+
         private static bool TryWriteJournal(
             string ConfigPath,
             string IntendedContents,
@@ -1383,9 +1610,19 @@ namespace OpenGate.Server.Configuration
             }
             string JournalPath = GetJournalPath(ConfigPath);
             byte[] Payload = new UTF8Encoding(false).GetBytes(IntendedContents);
+            byte[]? JournalKey = GetOrCreateJournalKey(ConfigPath);
+            if (JournalKey == null)
+            {
+                return false;
+            }
+            string JournalMac;
+            using (HMACSHA256 Hmac = new(JournalKey))
+            {
+                JournalMac = Convert.ToHexStringLower(Hmac.ComputeHash(Payload));
+            }
             string Header =
-                "OPEN-GATE-JOURNAL-v1\nSHA256:"
-                + Convert.ToHexStringLower(SHA256.HashData(Payload))
+                "OPEN-GATE-JOURNAL-v1\nHMACSHA256:"
+                + JournalMac
                 + "\nLENGTH:"
                 + Payload.Length.ToString(CultureInfo.InvariantCulture)
                 + "\nTXN:"
@@ -1521,11 +1758,11 @@ namespace OpenGate.Server.Configuration
                 {
                     return JournalReadStatus.Invalid;
                 }
-                if (!HeaderLines[1].StartsWith("SHA256:", StringComparison.Ordinal))
+                if (!HeaderLines[1].StartsWith("HMACSHA256:", StringComparison.Ordinal))
                 {
                     return JournalReadStatus.Invalid;
                 }
-                string ExpectedHash = HeaderLines[1]["SHA256:".Length..].Trim();
+                string ExpectedMac = HeaderLines[1]["HMACSHA256:".Length..].Trim();
                 if (!HeaderLines[2].StartsWith("LENGTH:", StringComparison.Ordinal))
                 {
                     return JournalReadStatus.Invalid;
@@ -1560,11 +1797,29 @@ namespace OpenGate.Server.Configuration
                     return JournalReadStatus.Invalid;
                 }
                 PayloadBytes = Raw[(HeaderEnd + 1)..];
-                string ActualHash = Convert.ToHexStringLower(SHA256.HashData(PayloadBytes));
-                return string.Equals(
-                    ActualHash,
-                    ExpectedHash,
-                    StringComparison.OrdinalIgnoreCase
+                string ConfigPathFromJournal = JournalPath[..^".journal".Length];
+                byte[]? JournalKey = LoadJournalKey(ConfigPathFromJournal);
+                if (JournalKey == null)
+                {
+                    return JournalReadStatus.Invalid;
+                }
+                byte[] ExpectedMacBytes;
+                try
+                {
+                    ExpectedMacBytes = Convert.FromHexString(ExpectedMac);
+                }
+                catch (Exception)
+                {
+                    return JournalReadStatus.Invalid;
+                }
+                byte[] ActualMacBytes;
+                using (HMACSHA256 Hmac = new(JournalKey))
+                {
+                    ActualMacBytes = Hmac.ComputeHash(PayloadBytes);
+                }
+                return CryptographicOperations.FixedTimeEquals(
+                    ActualMacBytes,
+                    ExpectedMacBytes
                 )
                     ? JournalReadStatus.Valid
                     : JournalReadStatus.Invalid;
@@ -1698,6 +1953,46 @@ namespace OpenGate.Server.Configuration
                         return JournalRecoveryStatus.Blocked;
                     }
                     string IntendedContents = Encoding.UTF8.GetString(PayloadBytes);
+                    // A journal whose payload is not parseable settings
+                    // is never installed (defense in depth behind the
+                    // HMAC check): treat it as corrupt evidence.
+                    try
+                    {
+                        _ = ParseSettings(IntendedContents, out _);
+                    }
+                    catch (Exception Ex)
+                        when (Ex
+                            is JsonException
+                                or ArgumentException
+                                or InvalidOperationException)
+                    {
+                        ErrorMessage =
+                            "Local configuration recovery journal payload is invalid.";
+                        return JournalRecoveryStatus.Corrupt;
+                    }
+                    // Stale-journal guard: when the destination was
+                    // legitimately written after this journal (e.g. a
+                    // successful save whose journal delete failed, then
+                    // a later edit), the newer config wins and the
+                    // journal is discarded instead of overwriting it.
+                    if (File.Exists(ConfigPath))
+                    {
+                        try
+                        {
+                            DateTime JournalTime = File.GetLastWriteTimeUtc(JournalPath);
+                            DateTime ConfigTime = File.GetLastWriteTimeUtc(ConfigPath);
+                            if (ConfigTime > JournalTime)
+                            {
+                                try
+                                {
+                                    File.Delete(JournalPath);
+                                }
+                                catch (Exception) { }
+                                return JournalRecoveryStatus.NoPendingJournal;
+                            }
+                        }
+                        catch (Exception) { }
+                    }
                     if (!File.Exists(ConfigPath))
                     {
                         string TemporaryPath =
@@ -1840,11 +2135,24 @@ namespace OpenGate.Server.Configuration
                 ErrorMessage = "Local configuration verification failed after save.";
                 return false;
             }
-            try
+            // Best-effort with retries: a transient lock should not
+            // strand the journal; recovery's stale-journal guard covers
+            // the residual case where deletion ultimately fails.
+            for (int Attempt = 0; Attempt < 5; Attempt++)
             {
-                File.Delete(GetJournalPath(ConfigPath));
+                try
+                {
+                    File.Delete(GetJournalPath(ConfigPath));
+                    break;
+                }
+                catch (Exception)
+                {
+                    if (Attempt < 4)
+                    {
+                        Thread.Sleep(100);
+                    }
+                }
             }
-            catch (Exception) { }
             FlushConfigDirectoryDurable(ConfigPath);
             return true;
         }
@@ -2050,6 +2358,19 @@ namespace OpenGate.Server.Configuration
                 throw new JsonException("Port must be between 1 and 65535.");
             }
             ValidateLimits(Settings.Limits);
+            // Malformed/hand-edited configs can carry null or client-id-less
+            // records; filtering here keeps every consumer fail-closed
+            // instead of dereferencing null records in request handlers.
+            if (Settings.Auth.Clients == null)
+            {
+                Settings.Auth.Clients = [];
+            }
+            else
+            {
+                Settings.Auth.Clients = Settings.Auth.Clients
+                    .Where(Entry => Entry != null && !string.IsNullOrWhiteSpace(Entry.ClientID))
+                    .ToList();
+            }
             return Settings;
         }
 

@@ -12,6 +12,17 @@ namespace OpenGate.Authentication
         // preview: deep navy ground, slate "stream" lines converging into
         // the gold door and warm-white frame, gold accent bar and eyebrow.
         // Fully inline: no external assets, fonts, or scripts.
+        // Consent-page values are client-supplied; escape them before
+        // embedding in the authorization HTML.
+        private static string HtmlEncodeText(string Text)
+        {
+            return Text.Replace("&", "&amp;", StringComparison.Ordinal)
+                .Replace("<", "&lt;", StringComparison.Ordinal)
+                .Replace(">", "&gt;", StringComparison.Ordinal)
+                .Replace("\"", "&quot;", StringComparison.Ordinal)
+                .Replace("'", "&#39;", StringComparison.Ordinal);
+        }
+
         private static string AuthorizationPage(string BodyHtml)
         {
             const string Mark =
@@ -305,18 +316,21 @@ namespace OpenGate.Authentication
                             string[] PreviousPendingRedirects = Service.PendingRedirectUris;
                             string? PreviousPendingMethod = Service.PendingAuthMethod;
                             string[] PreviousPendingGrants = Service.PendingGrantTypes;
+                            string? PreviousPendingScope = Service.PendingScope;
                             Service.PendingClientID = ClientID;
                             Service.PendingClientSecretHash = ClientSecretHash;
                             Service.PendingRedirectUris = [.. RedirectUris];
                             Service.PendingAuthMethod = EffectiveAuthMethod;
                             Service.PendingGrantTypes = [.. EffectiveGrants];
+                            Service.PendingScope = EffectiveScope;
                             if (
                                 !Service.PersistPendingRegistration(
                                     ClientID,
                                     ClientSecretHash,
                                     RedirectUris,
                                     EffectiveAuthMethod,
-                                    EffectiveGrants
+                                    EffectiveGrants,
+                                    EffectiveScope
                                 )
                             )
                             {
@@ -325,6 +339,7 @@ namespace OpenGate.Authentication
                                 Service.PendingRedirectUris = PreviousPendingRedirects;
                                 Service.PendingAuthMethod = PreviousPendingMethod;
                                 Service.PendingGrantTypes = PreviousPendingGrants;
+                                Service.PendingScope = PreviousPendingScope;
                                 return Results.Json(
                                     new Dictionary<string, object?>
                                     {
@@ -401,6 +416,21 @@ namespace OpenGate.Authentication
                     }
                     string Html = AuthorizationPage(
                         "<h1>Open-Gate authorization</h1>"
+                        + "<p>The client below is asking for access to this Open-Gate server. "
+                        + "Check the client, redirect destination, and scope before entering your "
+                        + "owner secret — approval sends an authorization code to that redirect "
+                        + "address.</p>"
+                        + "<p>Client: <strong>"
+                        + HtmlEncodeText(GetClientID)
+                        + "</strong><br>Redirect: <strong>"
+                        + HtmlEncodeText(GetRedirectUri)
+                        + "</strong><br>Scope: <strong>"
+                        + HtmlEncodeText(
+                            string.IsNullOrWhiteSpace(Context.Request.Query["scope"].ToString())
+                                ? ReadScope
+                                : Context.Request.Query["scope"].ToString()
+                        )
+                        + "</strong></p>"
                         + "<p>Enter the Open-Gate owner secret shown in the Open-Gate menu footer below Tunnel Status "
                         + "to authorize this MCP client.</p>"
                         + "<form method=\"post\" action=\"/oauth/authorize\">"
@@ -437,12 +467,14 @@ namespace OpenGate.Authentication
                         || RedirectTarget.Fragment.Length > 0
                         || ResponseType != "code"
                         || string.IsNullOrEmpty(CodeChallengeValue)
+                        || !IsValidS256CodeChallenge(CodeChallengeValue)
                         || !string.Equals(
                             CodeChallengeMethod,
                             "S256",
                             StringComparison.Ordinal
                         )
                         || !Service.IsRedirectUriRegistered(ClientID, RedirectUri)
+                        || !Service.IsScopeRegistered(ClientID, Form["scope"].ToString())
                     )
                     {
                         return Results.Content(
@@ -471,7 +503,9 @@ namespace OpenGate.Authentication
                             statusCode: 400
                         );
                     }
-                    if (Service.IsAuthorizeRateLimited(ClientID))
+                    // Counted atomically before secret validation, so
+                    // parallel guesses cannot race past the limit.
+                    if (!Service.TryRegisterAuthorizeAttempt(ClientID))
                     {
                         return Results.Content(
                             AuthorizationPage(
@@ -484,7 +518,6 @@ namespace OpenGate.Authentication
                     }
                     if (!Service.ValidateOwnerSecret(Form["owner_secret"].ToString()))
                     {
-                        Service.RecordFailedAuthorizeAttempt(ClientID);
                         return Results.Content(
                             AuthorizationPage(
                                 "<h1>Authorization failed</h1>"

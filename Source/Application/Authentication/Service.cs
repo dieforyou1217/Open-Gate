@@ -62,6 +62,12 @@ namespace OpenGate.Authentication
 
         private string[] PendingGrantTypes = [];
 
+        private string? PendingScope;
+
+        private readonly Dictionary<string, int> CodeVerificationFailures = new();
+
+        private readonly object CodeVerificationFailureLock = new();
+
         private const int MaxFailedAuthorizeAttempts = 5;
 
         private const int FailedAuthorizeWindowSeconds = 60;
@@ -125,6 +131,51 @@ namespace OpenGate.Authentication
             return Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
         }
 
+        // Owner-secret rotation invalidates every client credential:
+        // persisted registrations, the pending slot, outstanding
+        // codes, verification-failure counters, and all in-memory
+        // caches are cleared together so no warm-cache path can
+        // resurrect a revoked client through a still-live code.
+        private void ClearAllClientState()
+        {
+            Codes.Clear();
+            ClientSecretHashes.Clear();
+            ClientRedirectUris.Clear();
+            ClientAuthMethods.Clear();
+            ClientGrantTypes.Clear();
+            PendingClientID = null;
+            PendingClientSecretHash = null;
+            PendingRedirectUris = [];
+            PendingAuthMethod = null;
+            PendingGrantTypes = [];
+            PendingScope = null;
+            lock (CodeVerificationFailureLock)
+            {
+                CodeVerificationFailures.Clear();
+            }
+            lock (AuthorizeAttemptLock)
+            {
+                FailedAuthorizeAttemptsByClient.Clear();
+                GlobalFailedAuthorizeAttempts.Clear();
+            }
+        }
+
+        private static void ClearAllClientRegistrations(AuthSettings Auth)
+        {
+            Auth.RegisteredClientID = null;
+            Auth.RegisteredClientSecretHash = null;
+            Auth.RegisteredRedirectUris = [];
+            Auth.RegisteredAuthMethod = null;
+            Auth.RegisteredGrantTypes = [];
+            Auth.RegisteredScope = null;
+            Auth.PendingClientID = null;
+            Auth.PendingClientSecretHash = null;
+            Auth.PendingRedirectUris = [];
+            Auth.PendingAuthMethod = null;
+            Auth.PendingGrantTypes = [];
+            Auth.PendingScope = null;
+        }
+
         internal (string? Hash, string? NewPlaintext) EnsureOwnerSecret()
         {
             string? EnvSecret = Environment.GetEnvironmentVariable(
@@ -153,6 +204,7 @@ namespace OpenGate.Authentication
                         Settings.Auth.RefreshTokenHash = null;
                         Settings.Auth.ClientID = null;
                         Settings.Auth.Clients = [];
+                        ClearAllClientRegistrations(Settings.Auth);
                         Settings.Auth.PreviousAccessTokenHash = null;
                         Settings.Auth.PreviousRefreshTokenHash = null;
                         Settings.Auth.PreviousTokenValidUntilUnixSeconds = null;
@@ -169,6 +221,10 @@ namespace OpenGate.Authentication
                             "OAuth owner secret could not be persisted: "
                             + (EnvUpdate.ErrorMessage ?? EnvUpdate.Status.ToString())
                         );
+                    }
+                    else
+                    {
+                        ClearAllClientState();
                     }
                 }
                 else
@@ -217,6 +273,7 @@ namespace OpenGate.Authentication
                 Settings.Auth.RefreshTokenHash = null;
                 Settings.Auth.ClientID = null;
                 Settings.Auth.Clients = [];
+                ClearAllClientRegistrations(Settings.Auth);
                 Settings.Auth.PreviousAccessTokenHash = null;
                 Settings.Auth.PreviousRefreshTokenHash = null;
                 Settings.Auth.PreviousTokenValidUntilUnixSeconds = null;
@@ -237,6 +294,7 @@ namespace OpenGate.Authentication
             }
             SessionOwnerSecret = Plaintext;
             OwnerSecretHashKnown = true;
+            ClearAllClientState();
             return (Hash, Plaintext);
         }
 
@@ -392,6 +450,133 @@ namespace OpenGate.Authentication
             return false;
         }
 
+        // Scope granted to a currently valid access token (flat mirror
+        // or per-client record), for scope-gated endpoints such as
+        // userinfo. False when the token is invalid or expired.
+        internal bool TryGetTokenGrantedScope(string? Token, out string GrantedScope)
+        {
+            GrantedScope = string.Empty;
+            if (string.IsNullOrEmpty(Token))
+            {
+                return false;
+            }
+            SettingsLoadResult Loaded = SettingsLoader.LoadExistingDetailed();
+            if (!Loaded.IsUsable)
+            {
+                return false;
+            }
+            AuthSettings Auth = Loaded.Settings!.Auth;
+            long NowUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            bool IsExpired(long? IssuedAt) =>
+                !IssuedAt.HasValue
+                || IssuedAt.Value <= 0
+                || IssuedAt.Value > NowUnix + 300
+                || NowUnix > IssuedAt.Value + TokenLifetimeSeconds;
+            string MirrorScope = string.IsNullOrWhiteSpace(Auth.GrantedScope)
+                ? ReadScope
+                : Auth.GrantedScope.Trim();
+            if (
+                !IsExpired(Auth.AccessTokenIssuedAtUnixSeconds)
+                && TokenMatchesHash(Token, Auth.AccessTokenHash)
+            )
+            {
+                GrantedScope = MirrorScope;
+                return true;
+            }
+            if (
+                !IsExpired(Auth.PreviousAccessTokenIssuedAtUnixSeconds)
+                && PreviousTokenStillValid(Auth)
+                && TokenMatchesHash(Token, Auth.PreviousAccessTokenHash)
+            )
+            {
+                GrantedScope = MirrorScope;
+                return true;
+            }
+            if (Auth.Clients != null)
+            {
+                foreach (ClientRecord Record in Auth.Clients)
+                {
+                    if (
+                        Record == null
+                        || string.Equals(Record.ClientID, Auth.ClientID, StringComparison.Ordinal)
+                    )
+                    {
+                        continue;
+                    }
+                    if (RecordTokenValid(Token, Record, NowUnix))
+                    {
+                        GrantedScope = string.IsNullOrWhiteSpace(Record.GrantedScope)
+                            ? ReadScope
+                            : Record.GrantedScope.Trim();
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        // True when every requested scope token lies within the scope
+        // set registered for this client. Clients registered before
+        // scope persistence fall back to the server-supported set; an
+        // empty request means the default ReadScope.
+        internal bool IsScopeRegistered(string ClientID, string? RequestedScope)
+        {
+            string[] Requested = string.IsNullOrWhiteSpace(RequestedScope)
+                ? [ReadScope]
+                : RequestedScope.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            string[] Allowed;
+            EnsurePendingLoaded();
+            if (PendingClientID == ClientID && !string.IsNullOrWhiteSpace(PendingScope))
+            {
+                Allowed = PendingScope.Split(
+                    ' ',
+                    StringSplitOptions.RemoveEmptyEntries
+                );
+            }
+            else
+            {
+                string? Stored = null;
+                SettingsLoadResult Loaded = SettingsLoader.LoadExistingDetailed();
+                if (Loaded.IsUsable)
+                {
+                    AuthSettings Auth = Loaded.Settings!.Auth;
+                    if (
+                        string.Equals(
+                            Auth.RegisteredClientID,
+                            ClientID,
+                            StringComparison.Ordinal
+                        )
+                        && !string.IsNullOrWhiteSpace(Auth.RegisteredScope)
+                    )
+                    {
+                        Stored = Auth.RegisteredScope;
+                    }
+                    else if (Auth.Clients != null)
+                    {
+                        ClientRecord? Record = Auth.Clients.FirstOrDefault(Entry =>
+                            Entry != null
+                            && string.Equals(
+                                Entry.ClientID,
+                                ClientID,
+                                StringComparison.Ordinal
+                            )
+                        );
+                        if (
+                            Record != null
+                            && !string.IsNullOrWhiteSpace(Record.GrantedScope)
+                        )
+                        {
+                            Stored = Record.GrantedScope;
+                        }
+                    }
+                }
+                Allowed = Stored != null
+                    ? Stored.Split(' ', StringSplitOptions.RemoveEmptyEntries)
+                    : [ReadScope, OpenIDScope];
+            }
+            return Requested.All(Scope => Allowed.Contains(Scope));
+        }
+
         private static bool RecordTokenValid(string Token, ClientRecord Record, long NowUnix)
         {
             bool CurrentExpired =
@@ -433,7 +618,8 @@ namespace OpenGate.Authentication
             string ClientID,
             string GrantedScope,
             out string AccessToken,
-            out string RefreshToken
+            out string RefreshToken,
+            bool PresentedPreviousToken = false
         )
         {
             string NewAccessToken = NewToken();
@@ -446,37 +632,69 @@ namespace OpenGate.Authentication
             long GraceUntil = DateTimeOffset.UtcNow.AddMinutes(PreviousTokenGraceMinutes).ToUnixTimeSeconds();
             SettingsUpdateResult Issued = SettingsLoader.UpdateSettings(Settings =>
             {
-                // Keep the outgoing pair valid for a short grace window:
-                // a client that refreshes twice concurrently (or retries
-                // with the pre-rotation refresh token) must not be locked
-                // out with invalid_grant and forced into a full reconnect.
-                Settings.Auth.PreviousAccessTokenHash = Settings.Auth.AccessTokenHash;
-                Settings.Auth.PreviousAccessTokenIssuedAtUnixSeconds =
-                    Settings.Auth.AccessTokenIssuedAtUnixSeconds;
-                Settings.Auth.PreviousRefreshTokenHash = Settings.Auth.RefreshTokenHash;
-                Settings.Auth.PreviousTokenValidUntilUnixSeconds = GraceUntil;
-                Settings.Auth.ClientID = ClientID;
-                Settings.Auth.GrantedScope = GrantedScope;
-                Settings.Auth.AccessTokenHash = NewAccessHash;
-                Settings.Auth.AccessTokenIssuedAtUnixSeconds = IssuedAt;
-                Settings.Auth.RefreshTokenHash = NewRefreshHash;
                 // Dynamic registry: upsert this client's own record so
                 // other approved clients keep working tokens. The flat
-                // fields above mirror this client as the most recent.
+                // fields mirror this client as the most recent.
                 Settings.Auth.Clients ??= [];
                 ClientRecord? Record = Settings.Auth.Clients.FirstOrDefault(Entry =>
-                    string.Equals(Entry.ClientID, ClientID, StringComparison.Ordinal)
+                    Entry != null
+                    && string.Equals(Entry.ClientID, ClientID, StringComparison.Ordinal)
                 );
                 if (Record == null)
                 {
                     Record = new ClientRecord { ClientID = ClientID };
                     Settings.Auth.Clients.Add(Record);
                 }
-                Record.PreviousAccessTokenHash = Record.AccessTokenHash;
-                Record.PreviousAccessTokenIssuedAtUnixSeconds =
-                    Record.AccessTokenIssuedAtUnixSeconds;
-                Record.PreviousRefreshTokenHash = Record.RefreshTokenHash;
-                Record.PreviousTokenValidUntilUnixSeconds = GraceUntil;
+                bool WasMirrorClient = string.Equals(
+                    Settings.Auth.ClientID,
+                    ClientID,
+                    StringComparison.Ordinal
+                );
+                if (!PresentedPreviousToken)
+                {
+                    // Keep the outgoing pair valid for a short grace
+                    // window: a client that refreshes twice concurrently
+                    // (or retries with the pre-rotation refresh token)
+                    // must not be locked out with invalid_grant and
+                    // forced into a full reconnect.
+                    Record.PreviousAccessTokenHash = Record.AccessTokenHash;
+                    Record.PreviousAccessTokenIssuedAtUnixSeconds =
+                        Record.AccessTokenIssuedAtUnixSeconds;
+                    Record.PreviousRefreshTokenHash = Record.RefreshTokenHash;
+                    Record.PreviousTokenValidUntilUnixSeconds = GraceUntil;
+                    if (WasMirrorClient)
+                    {
+                        Settings.Auth.PreviousAccessTokenHash = Settings.Auth.AccessTokenHash;
+                        Settings.Auth.PreviousAccessTokenIssuedAtUnixSeconds =
+                            Settings.Auth.AccessTokenIssuedAtUnixSeconds;
+                        Settings.Auth.PreviousRefreshTokenHash = Settings.Auth.RefreshTokenHash;
+                        Settings.Auth.PreviousTokenValidUntilUnixSeconds = GraceUntil;
+                    }
+                    else
+                    {
+                        // A different client becomes the mirror: its
+                        // flat previous slot mirrors ITS OWN record
+                        // previous pair, never the outgoing mirror
+                        // client's pair (which would let the new mirror
+                        // refresh with the old mirror's token).
+                        Settings.Auth.PreviousAccessTokenHash = Record.PreviousAccessTokenHash;
+                        Settings.Auth.PreviousAccessTokenIssuedAtUnixSeconds =
+                            Record.PreviousAccessTokenIssuedAtUnixSeconds;
+                        Settings.Auth.PreviousRefreshTokenHash = Record.PreviousRefreshTokenHash;
+                        Settings.Auth.PreviousTokenValidUntilUnixSeconds =
+                            Record.PreviousTokenValidUntilUnixSeconds;
+                    }
+                }
+                // PresentedPreviousToken (reuse of a superseded pair): the
+                // previous slots and their original grace deadlines are
+                // preserved untouched, so a replayed token cannot extend
+                // its own lineage — it dies at the original deadline
+                // and the displaced current pair is dropped.
+                Settings.Auth.ClientID = ClientID;
+                Settings.Auth.GrantedScope = GrantedScope;
+                Settings.Auth.AccessTokenHash = NewAccessHash;
+                Settings.Auth.AccessTokenIssuedAtUnixSeconds = IssuedAt;
+                Settings.Auth.RefreshTokenHash = NewRefreshHash;
                 Record.AccessTokenHash = NewAccessHash;
                 Record.AccessTokenIssuedAtUnixSeconds = IssuedAt;
                 Record.RefreshTokenHash = NewRefreshHash;
@@ -494,7 +712,8 @@ namespace OpenGate.Authentication
                 }
                 // Prune records whose pair and grace have both expired.
                 Settings.Auth.Clients.RemoveAll(Entry =>
-                    Entry.AccessTokenIssuedAtUnixSeconds.HasValue
+                    Entry != null
+                    && Entry.AccessTokenIssuedAtUnixSeconds.HasValue
                     && IssuedAt > Entry.AccessTokenIssuedAtUnixSeconds.Value + TokenLifetimeSeconds
                     && (
                         !Entry.PreviousTokenValidUntilUnixSeconds.HasValue
@@ -866,7 +1085,8 @@ namespace OpenGate.Authentication
             string SecretHash,
             List<string> RedirectUris,
             string AuthMethod,
-            List<string> GrantTypes
+            List<string> GrantTypes,
+            string Scope
         )
         {
             SettingsUpdateResult Updated = SettingsLoader.UpdateSettings(Settings =>
@@ -876,6 +1096,7 @@ namespace OpenGate.Authentication
                 Settings.Auth.PendingRedirectUris = [.. RedirectUris];
                 Settings.Auth.PendingAuthMethod = AuthMethod;
                 Settings.Auth.PendingGrantTypes = [.. GrantTypes];
+                Settings.Auth.PendingScope = Scope;
             });
             if (Updated.Status != SettingsUpdateStatus.Updated)
             {
@@ -901,7 +1122,8 @@ namespace OpenGate.Authentication
             string SecretHash,
             List<string> RedirectUris,
             string AuthMethod,
-            List<string> GrantTypes
+            List<string> GrantTypes,
+            string Scope
         )
         {
             SettingsUpdateResult Updated = SettingsLoader.UpdateSettings(Settings =>
@@ -911,11 +1133,13 @@ namespace OpenGate.Authentication
                 Settings.Auth.RegisteredRedirectUris = [.. RedirectUris];
                 Settings.Auth.RegisteredAuthMethod = AuthMethod;
                 Settings.Auth.RegisteredGrantTypes = [.. GrantTypes];
+                Settings.Auth.RegisteredScope = Scope;
                 Settings.Auth.PendingClientID = null;
                 Settings.Auth.PendingClientSecretHash = null;
                 Settings.Auth.PendingRedirectUris = [];
                 Settings.Auth.PendingAuthMethod = null;
                 Settings.Auth.PendingGrantTypes = [];
+                Settings.Auth.PendingScope = null;
                 Settings.Auth.ClientID = null;
                 Settings.Auth.AccessTokenHash = null;
                 Settings.Auth.AccessTokenIssuedAtUnixSeconds = null;
@@ -1004,6 +1228,7 @@ namespace OpenGate.Authentication
                     Loaded.Settings.Auth.PendingGrantTypes != null
                         ? [.. Loaded.Settings.Auth.PendingGrantTypes]
                         : [];
+                PendingScope = Loaded.Settings.Auth.PendingScope;
             }
         }
 
@@ -1076,7 +1301,8 @@ namespace OpenGate.Authentication
                     PendingClientSecretHash,
                     [.. PendingRedirectUris],
                     PendingAuthMethod,
-                    [.. PendingGrantTypes]
+                    [.. PendingGrantTypes],
+                    PendingScope ?? ReadScope
                 )
             )
             {
@@ -1091,6 +1317,7 @@ namespace OpenGate.Authentication
             PendingRedirectUris = [];
             PendingAuthMethod = null;
             PendingGrantTypes = [];
+            PendingScope = null;
             Codes.Clear();
             return true;
         }
@@ -1102,11 +1329,21 @@ namespace OpenGate.Authentication
         // through the refresh grant.
         internal bool ActivateLegacyClient(string ClientID)
         {
+            // A legacy registration with a stored client secret was a
+            // confidential client: reactivation must not silently
+            // downgrade it to a public client (auth method "none"),
+            // which would discard the secret requirement entirely.
+            string LegacyMethod = "none";
             SettingsUpdateResult Updated = SettingsLoader.UpdateSettings(Settings =>
             {
                 if (Settings.Auth.RegisteredClientID == ClientID)
                 {
-                    Settings.Auth.RegisteredAuthMethod = "none";
+                    LegacyMethod = string.IsNullOrEmpty(
+                        Settings.Auth.RegisteredClientSecretHash
+                    )
+                        ? "none"
+                        : "client_secret_basic";
+                    Settings.Auth.RegisteredAuthMethod = LegacyMethod;
                     Settings.Auth.RegisteredGrantTypes =
                     [
                         "authorization_code",
@@ -1122,7 +1359,7 @@ namespace OpenGate.Authentication
                 );
                 return false;
             }
-            ClientAuthMethods[ClientID] = "none";
+            ClientAuthMethods[ClientID] = LegacyMethod;
             ClientGrantTypes[ClientID] = ["authorization_code", "refresh_token"];
             return true;
         }
@@ -1265,43 +1502,49 @@ namespace OpenGate.Authentication
             return Host is "localhost" or "127.0.0.1" or "::1";
         }
 
-        internal bool IsAuthorizeRateLimited(string ClientID)
+        // Counts failed PKCE verifications per authorization code and
+        // burns the code after repeated failures, so a stolen code
+        // cannot be probed at the token endpoint without limit.
+        private const int MaxCodeVerificationFailures = 3;
+
+        internal void RecordCodeVerificationFailure(string Code)
         {
-            lock (AuthorizeAttemptLock)
+            lock (CodeVerificationFailureLock)
             {
-                PruneFailedAuthorizeAttempts(GlobalFailedAuthorizeAttempts);
-                if (
-                    GlobalFailedAuthorizeAttempts.Count
-                    >= MaxGlobalFailedAuthorizeAttempts
-                )
+                int Count = CodeVerificationFailures.GetValueOrDefault(Code) + 1;
+                if (Count >= MaxCodeVerificationFailures)
                 {
-                    return true;
+                    _ = Codes.TryRemove(Code, out _);
+                    CodeVerificationFailures.Remove(Code);
                 }
-                if (
-                    !FailedAuthorizeAttemptsByClient.TryGetValue(
-                        ClientID,
-                        out Queue<DateTime>? Queue
-                    )
-                )
+                else
                 {
-                    return false;
+                    CodeVerificationFailures[Code] = Count;
                 }
-                PruneFailedAuthorizeAttempts(Queue);
-                if (Queue.Count == 0)
-                {
-                    FailedAuthorizeAttemptsByClient.Remove(ClientID);
-                    return false;
-                }
-                return Queue.Count >= MaxFailedAuthorizeAttempts;
             }
         }
 
-        internal void RecordFailedAuthorizeAttempt(string ClientID)
+        internal void ClearCodeVerificationFailures(string Code)
+        {
+            lock (CodeVerificationFailureLock)
+            {
+                CodeVerificationFailures.Remove(Code);
+            }
+        }
+
+        // Atomically counts one authorize attempt against the
+        // per-client bucket (all clients) and the global bucket
+        // (approved clients only, so an attacker registering fresh
+        // pending clients cannot lock out legitimate approvals).
+        // Counting happens before secret validation, so parallel
+        // guesses cannot all pass a check-then-record race.
+        internal bool TryRegisterAuthorizeAttempt(string ClientID)
         {
             if (string.IsNullOrEmpty(ClientID))
             {
-                return;
+                return false;
             }
+            bool ApprovedClient = IsApprovedClient(ClientID);
             lock (AuthorizeAttemptLock)
             {
                 if (
@@ -1315,11 +1558,47 @@ namespace OpenGate.Authentication
                     FailedAuthorizeAttemptsByClient[ClientID] = Queue;
                 }
                 PruneFailedAuthorizeAttempts(Queue);
-                Queue.Enqueue(DateTime.UtcNow);
                 PruneFailedAuthorizeAttempts(GlobalFailedAuthorizeAttempts);
-                GlobalFailedAuthorizeAttempts.Enqueue(DateTime.UtcNow);
+                if (Queue.Count >= MaxFailedAuthorizeAttempts)
+                {
+                    return false;
+                }
+                if (
+                    ApprovedClient
+                    && GlobalFailedAuthorizeAttempts.Count >= MaxGlobalFailedAuthorizeAttempts
+                )
+                {
+                    return false;
+                }
+                Queue.Enqueue(DateTime.UtcNow);
+                if (ApprovedClient)
+                {
+                    GlobalFailedAuthorizeAttempts.Enqueue(DateTime.UtcNow);
+                }
                 SweepExpiredAuthorizeBuckets();
+                return true;
             }
+        }
+
+        private bool IsApprovedClient(string ClientID)
+        {
+            SettingsLoadResult Loaded = SettingsLoader.LoadExistingDetailed();
+            if (!Loaded.IsUsable)
+            {
+                return false;
+            }
+            AuthSettings Auth = Loaded.Settings!.Auth;
+            if (
+                string.Equals(Auth.RegisteredClientID, ClientID, StringComparison.Ordinal)
+            )
+            {
+                return true;
+            }
+            return Auth.Clients != null
+                && Auth.Clients.Any(Entry =>
+                    Entry != null
+                    && string.Equals(Entry.ClientID, ClientID, StringComparison.Ordinal)
+                );
         }
 
         internal bool IsRegisterRateLimited()

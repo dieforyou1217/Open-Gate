@@ -47,6 +47,10 @@ namespace OpenGate.Server.Configuration
 
         public List<string> RegisteredGrantTypes { get; set; } = [];
 
+        // Scope requested at registration; authorization requests may
+        // only ask for a subset of it (see IsScopeRegistered).
+        public string? RegisteredScope { get; set; }
+
         public string? PendingClientID { get; set; }
 
         public string? PendingClientSecretHash { get; set; }
@@ -56,6 +60,8 @@ namespace OpenGate.Server.Configuration
         public string? PendingAuthMethod { get; set; }
 
         public List<string> PendingGrantTypes { get; set; } = [];
+
+        public string? PendingScope { get; set; }
 
         public string? IDTokenSigningKeyEncrypted { get; set; }
 

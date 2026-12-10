@@ -9,6 +9,30 @@ namespace OpenGate.Authentication
 {
     internal sealed partial class Service
     {
+        // RFC 7636 §4.1: code verifiers are 43–128 characters from the
+        // unreserved set (ALPHA / DIGIT / "-" / "." / "_" / "~"). §4.2:
+        // an S256 challenge is the unpadded base64url encoding of a
+        // 32-byte SHA-256 digest — exactly 43 characters from the
+        // base64url alphabet. Values outside these shapes can never be
+        // produced by a compliant client, so they are refused before
+        // any hashing or comparison.
+        private static bool IsValidCodeVerifier(string Verifier)
+        {
+            return Verifier.Length is >= 43 and <= 128
+                && Verifier.All(Character =>
+                    char.IsAsciiLetterOrDigit(Character)
+                    || Character is '-' or '.' or '_' or '~'
+                );
+        }
+
+        private static bool IsValidS256CodeChallenge(string Challenge)
+        {
+            return Challenge.Length == 43
+                && Challenge.All(Character =>
+                    char.IsAsciiLetterOrDigit(Character) || Character is '-' or '_'
+                );
+        }
+
         private static void MapTokenEndpoints(WebApplication App, Service Service)
         {
             App.MapPost(
@@ -179,6 +203,11 @@ namespace OpenGate.Authentication
                             if (Pending.CodeChallenge != null)
                             {
                                 string Verifier = Field("code_verifier");
+                                if (!IsValidCodeVerifier(Verifier))
+                                {
+                                    Service.RecordCodeVerificationFailure(Code);
+                                    return InvalidGrant("PKCE verification failed.");
+                                }
                                 string ComputedChallenge = Convert
                                     .ToBase64String(
                                         SHA256.HashData(Encoding.ASCII.GetBytes(Verifier))
@@ -187,13 +216,13 @@ namespace OpenGate.Authentication
                                     .Replace('+', '-')
                                     .Replace('/', '_');
                                 if (
-                                    Verifier.Length == 0
-                                    || !CryptographicOperations.FixedTimeEquals(
+                                    !CryptographicOperations.FixedTimeEquals(
                                         Encoding.ASCII.GetBytes(ComputedChallenge),
                                         Encoding.ASCII.GetBytes(Pending.CodeChallenge)
                                     )
                                 )
                                 {
+                                    Service.RecordCodeVerificationFailure(Code);
                                     return InvalidGrant("PKCE verification failed.");
                                 }
                             }
@@ -228,6 +257,7 @@ namespace OpenGate.Authentication
                             {
                                 return ServerError();
                             }
+                            Service.ClearCodeVerificationFailures(Code);
                             _ = Service.Codes.TryRemove(Code, out _);
                             string? IDToken = ScopeIncludesOpenID(GrantedScope)
                                 ? CreateIDToken(
@@ -318,12 +348,22 @@ namespace OpenGate.Authentication
                                         string.IsNullOrWhiteSpace(RecordTarget.GrantedScope)
                                             ? ReadScope
                                             : RecordTarget.GrantedScope.Trim();
+                                    bool RecordReusedPrevious =
+                                        !TokenMatchesHash(
+                                            Field("refresh_token"),
+                                            RecordTarget.RefreshTokenHash
+                                        )
+                                        && TokenMatchesHash(
+                                            Field("refresh_token"),
+                                            RecordTarget.PreviousRefreshTokenHash
+                                        );
                                     if (
                                         !Service.IssueTokens(
                                             RecordTarget.ClientID!,
                                             RecordScope,
                                             out string RecordAccess,
-                                            out string RecordRefresh
+                                            out string RecordRefresh,
+                                            PresentedPreviousToken: RecordReusedPrevious
                                         )
                                     )
                                     {
@@ -415,12 +455,22 @@ namespace OpenGate.Authentication
                                 string.IsNullOrWhiteSpace(Loaded.Settings!.Auth.GrantedScope)
                                     ? ReadScope
                                     : Loaded.Settings.Auth.GrantedScope.Trim();
+                            bool MirrorReusedPrevious =
+                                !TokenMatchesHash(
+                                    Field("refresh_token"),
+                                    Loaded.Settings!.Auth.RefreshTokenHash
+                                )
+                                && TokenMatchesHash(
+                                    Field("refresh_token"),
+                                    Loaded.Settings.Auth.PreviousRefreshTokenHash
+                                );
                             if (
                                 !Service.IssueTokens(
                                     ExpectedClientID,
                                     GrantedScope,
                                     out string IssuedAccess,
-                                    out string IssuedRefresh
+                                    out string IssuedRefresh,
+                                    PresentedPreviousToken: MirrorReusedPrevious
                                 )
                             )
                             {
