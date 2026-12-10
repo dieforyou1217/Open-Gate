@@ -122,20 +122,36 @@ namespace OpenGate.Tools.ReadFile
             {
                 PolicyGuard.EnsureFileAllowed(FinalPath);
             }
-            FileInfo FileInfo = new(Text2);
             // Metadata is taken from the opened handle itself when
             // available, so size/timestamps describe the same file
             // object the content is read from, even if the path is
             // replaced mid-request.
             bool HasHandleMetadata = PolicyGuard.TryGetHandleMetadata(
+                "initial",
                 StreamObject,
                 out long HandleSize,
-                out DateTime HandleCreatedUtc,
-                out DateTime HandleLastWriteUtc,
-                out DateTime HandleLastAccessUtc,
-                out bool HandleIsReadOnly
+                out DateTime? HandleCreatedUtc,
+                out DateTime? HandleLastWriteUtc,
+                out DateTime? HandleLastAccessUtc,
+                out bool? HandleIsReadOnly,
+                out int HandleMetadataNativeError,
+                out string? HandleMetadataFailureDetail
             );
-            long EffectiveFileSize = HasHandleMetadata ? HandleSize : FileInfo.Length;
+            if (!HasHandleMetadata)
+            {
+                // Neither handle metadata nor the opened stream's own
+                // length could establish the size of the file actually
+                // opened. Refuse with a classified size failure instead
+                // of substituting a path-based size, which describes
+                // whatever the path points at now — potentially a
+                // different file object than the stream supplying the
+                // content.
+                throw CreateHandleSizeFailure(
+                    HandleMetadataNativeError,
+                    HandleMetadataFailureDetail
+                );
+            }
+            long EffectiveFileSize = HandleSize;
             Result Result = Mode switch
             {
                 "Bytes" => Bytes(
@@ -143,14 +159,12 @@ namespace OpenGate.Tools.ReadFile
                     Limits,
                     Text2,
                     StreamObject,
-                    FileInfo,
                     EffectiveFileSize
                 ),
                 "Metadata" => Metadata(
                     Request,
                     Text2,
                     StreamObject,
-                    FileInfo,
                     EffectiveFileSize
                 ),
                 "Search" => Search(
@@ -158,7 +172,6 @@ namespace OpenGate.Tools.ReadFile
                     Limits,
                     Text2,
                     StreamObject,
-                    FileInfo,
                     EffectiveFileSize
                 ),
                 "Tail" => Tail(
@@ -166,7 +179,6 @@ namespace OpenGate.Tools.ReadFile
                     Limits,
                     Text2,
                     StreamObject,
-                    FileInfo,
                     EffectiveFileSize
                 ),
                 "Lines" => Lines(
@@ -174,45 +186,48 @@ namespace OpenGate.Tools.ReadFile
                     Limits,
                     Text2,
                     StreamObject,
-                    FileInfo,
                     EffectiveFileSize
                 ),
-                _ => Text(Request, Limits, Text2, StreamObject, FileInfo, EffectiveFileSize),
+                _ => Text(Request, Limits, Text2, StreamObject, EffectiveFileSize),
             };
             if (Request.IncludeMetadata && Permissions.AllowMetadata)
             {
                 if (HasHandleMetadata)
                 {
-                    Result.CreatedUTC = HandleCreatedUtc.ToString(
-                        "O",
-                        CultureInfo.InvariantCulture
-                    );
-                    Result.LastModifiedUTC = HandleLastWriteUtc.ToString(
-                        "O",
-                        CultureInfo.InvariantCulture
-                    );
-                    Result.LastAccessUTC = HandleLastAccessUtc.ToString(
-                        "O",
-                        CultureInfo.InvariantCulture
-                    );
-                    Result.IsReadOnly = HandleIsReadOnly;
+                    // Handle size is authoritative whenever the handle
+                    // information was read; timestamps enrich per-field
+                    // and stay null when that native value is invalid.
+                    if (HandleCreatedUtc.HasValue)
+                    {
+                        Result.CreatedUTC = HandleCreatedUtc.Value.ToString(
+                            "O",
+                            CultureInfo.InvariantCulture
+                        );
+                    }
+                    if (HandleLastWriteUtc.HasValue)
+                    {
+                        Result.LastModifiedUTC = HandleLastWriteUtc.Value.ToString(
+                            "O",
+                            CultureInfo.InvariantCulture
+                        );
+                    }
+                    if (HandleLastAccessUtc.HasValue)
+                    {
+                        Result.LastAccessUTC = HandleLastAccessUtc.Value.ToString(
+                            "O",
+                            CultureInfo.InvariantCulture
+                        );
+                    }
+                    if (HandleIsReadOnly.HasValue)
+                    {
+                        Result.IsReadOnly = HandleIsReadOnly.Value;
+                    }
                 }
-                else
-                {
-                    Result.CreatedUTC = FileInfo.CreationTimeUtc.ToString(
-                        "O",
-                        CultureInfo.InvariantCulture
-                    );
-                    Result.LastModifiedUTC = FileInfo.LastWriteTimeUtc.ToString(
-                        "O",
-                        CultureInfo.InvariantCulture
-                    );
-                    Result.LastAccessUTC = FileInfo.LastAccessTimeUtc.ToString(
-                        "O",
-                        CultureInfo.InvariantCulture
-                    );
-                    Result.IsReadOnly = FileInfo.IsReadOnly;
-                }
+                // When handle metadata is unavailable, optional fields
+                // stay null: path-derived timestamps or read-only state
+                // are never presented as though they described the
+                // opened stream, since the path may have been replaced
+                // after the stream was opened.
             }
             if (Request.IncludeSHA256)
             {
@@ -231,6 +246,20 @@ namespace OpenGate.Tools.ReadFile
         private sealed class ResponseSerializationException(Exception Inner)
             : Exception("Failed to construct the tool response.", Inner)
         { }
+
+        // Snapshot integrity failures carry their own category so the
+        // classifier never misattributes concurrent filesystem changes
+        // or identity failures to invalid user input.
+        private sealed class SnapshotException : InvalidOperationException
+        {
+            internal SnapshotException(string Category, string Message)
+                : base(Message)
+            {
+                this.Category = Category;
+            }
+
+            internal string Category { get; }
+        }
 
         internal static CallToolResult CreateSuccessResult(Result Result)
         {
@@ -292,6 +321,7 @@ namespace OpenGate.Tools.ReadFile
                 TimeoutException => "The operation timed out.",
                 OperationCanceledException => "The operation was canceled.",
                 IOException IoException => ClassifyIOException(IoException).Message,
+                SnapshotException SnapshotError => SnapshotError.Message,
                 InvalidOperationException InvalidOp => ClassifyInvalidOperation(InvalidOp).Message,
                 ArgumentException ArgException =>
                     "Invalid request parameters: " + ArgException.Message,
@@ -308,6 +338,7 @@ namespace OpenGate.Tools.ReadFile
                 RegexMatchTimeoutException or TimeoutException => "Timeout",
                 OperationCanceledException => "OperationCanceled",
                 IOException IoException => ClassifyIOException(IoException).Category,
+                SnapshotException SnapshotError => SnapshotError.Category,
                 InvalidOperationException InvalidOp =>
                     ClassifyInvalidOperation(InvalidOp).Category,
                 ArgumentException => "InvalidParameters",
@@ -387,7 +418,6 @@ namespace OpenGate.Tools.ReadFile
             Request Request,
             string FullPath,
             FileStream StreamObject,
-            FileInfo FileInfoObject,
             long HandleFileSize
         )
         {
@@ -410,7 +440,6 @@ namespace OpenGate.Tools.ReadFile
             LimitSettings Limits,
             string FullPath,
             FileStream StreamObject,
-            FileInfo FileInfoObject,
             long HandleFileSize
         )
         {
@@ -479,7 +508,6 @@ namespace OpenGate.Tools.ReadFile
             LimitSettings Limits,
             string FullPath,
             FileStream StreamObject,
-            FileInfo FileInfoObject,
             long HandleFileSize
         )
         {
@@ -492,7 +520,6 @@ namespace OpenGate.Tools.ReadFile
                 Limits,
                 FullPath,
                 StreamObject,
-                FileInfoObject,
                 HandleFileSize,
                 "Text",
                 UseTail: false
@@ -504,7 +531,6 @@ namespace OpenGate.Tools.ReadFile
             LimitSettings Limits,
             string FullPath,
             FileStream StreamObject,
-            FileInfo FileInfoObject,
             long HandleFileSize
         )
         {
@@ -516,7 +542,6 @@ namespace OpenGate.Tools.ReadFile
                 Limits,
                 FullPath,
                 StreamObject,
-                FileInfoObject,
                 HandleFileSize,
                 "Lines",
                 UseTail: false
@@ -528,7 +553,6 @@ namespace OpenGate.Tools.ReadFile
             LimitSettings Limits,
             string FullPath,
             FileStream StreamObject,
-            FileInfo FileInfoObject,
             long HandleFileSize
         )
         {
@@ -539,7 +563,6 @@ namespace OpenGate.Tools.ReadFile
                 Limits,
                 FullPath,
                 StreamObject,
-                FileInfoObject,
                 HandleFileSize,
                 "Tail",
                 UseTail: true
@@ -551,7 +574,6 @@ namespace OpenGate.Tools.ReadFile
             LimitSettings Limits,
             string FullPath,
             FileStream StreamObject,
-            FileInfo FileInfoObject,
             long HandleFileSize,
             string ModeName,
             bool UseTail
@@ -638,6 +660,17 @@ namespace OpenGate.Tools.ReadFile
                             $"The file exceeds the MaxScanBytes limit of {Num3} bytes, so the tail cannot be determined reliably. Increase MaxScanBytes."
                         );
                     }
+                    if (List.Count == 0)
+                    {
+                        // No line has been emitted yet in this page, so a
+                        // truncated result would point at a line the same
+                        // budget can never reach: fail with the exact
+                        // budget that makes progress instead.
+                        throw new InvalidOperationException(
+                            $"MaxScanBytes ({Num3}) is too small to scan the next complete line; "
+                            + $"raise MaxScanBytes to at least {Num7} and retry with the same StartLine."
+                        );
+                    }
                     Flag = true;
                     break;
                 }
@@ -658,7 +691,15 @@ namespace OpenGate.Tools.ReadFile
                     }
                     if (Num6 > Num8)
                     {
-                        Flag = true;
+                        // Reaching an explicit EndLine bound completes
+                        // the requested range; only a LineCount-window
+                        // cut counts as truncation.
+                        if (
+                            !(Request.EndLine.HasValue && Num8 >= Request.EndLine.Value)
+                        )
+                        {
+                            Flag = true;
+                        }
                         break;
                     }
                     if (List.Count == 0)
@@ -669,7 +710,12 @@ namespace OpenGate.Tools.ReadFile
                     Num5 = Num6;
                     if (List.Count >= Num)
                     {
-                        if (LineReader.HasNextLine())
+                        if (
+                            LineReader.HasNextLine()
+                            && !(
+                                Request.EndLine.HasValue && Num6 >= Request.EndLine.Value
+                            )
+                        )
                         {
                             Flag = true;
                         }
@@ -716,7 +762,6 @@ namespace OpenGate.Tools.ReadFile
             LimitSettings Limits,
             string FullPath,
             FileStream StreamObject,
-            FileInfo FileInfoObject,
             long HandleFileSize
         )
         {
@@ -805,7 +850,10 @@ namespace OpenGate.Tools.ReadFile
                             (Text == "Regex")
                                 ? new Regex(
                                     Request.SearchQuery,
-                                    (!Request.CaseSensitive) ? RegexOptions.IgnoreCase : RegexOptions.None,
+                                    (!Request.CaseSensitive)
+                                        ? RegexOptions.IgnoreCase
+                                            | RegexOptions.CultureInvariant
+                                        : RegexOptions.None,
                                     TimeSpan.FromSeconds(2L)
                                 )
                                 : null
@@ -814,21 +862,36 @@ namespace OpenGate.Tools.ReadFile
                             (Text == "WholeWord")
                                 ? new Regex(
                                     "(?<!\\w)" + Regex.Escape(Request.SearchQuery) + "(?!\\w)",
-                                    (!Request.CaseSensitive) ? RegexOptions.IgnoreCase : RegexOptions.None,
+                                    (!Request.CaseSensitive)
+                                        ? RegexOptions.IgnoreCase
+                                            | RegexOptions.CultureInvariant
+                                        : RegexOptions.None,
                                     TimeSpan.FromSeconds(2L)
                                 )
                                 : null
                         ;
-                        Stopwatch Stopwatch = Stopwatch.StartNew();
+                        if (
+                            !string.IsNullOrEmpty(Request.SearchSnapshot)
+                            && !IsSyntacticallyValidSnapshot(Request.SearchSnapshot)
+                        )
+                        {
+                            throw new SnapshotException(
+                                "InvalidSnapshot",
+                                "SearchSnapshot is malformed or corrupted. Restart pagination from MatchOffset 0 and ScanStartByte 0 without SearchSnapshot."
+                            );
+                        }
                         string CurrentSnapshot = ComputeSnapshotId(
                             StreamObject,
                             HandleFileSize,
                             FullPath,
                             Text,
                             Request.SearchQuery,
-                            Request.CaseSensitive
+                            Request.CaseSensitive,
+                            Encoding.WebName,
+                            Request.DecodingErrors
                         );
                         ValidateSearchSnapshot(Request.SearchSnapshot, CurrentSnapshot);
+                        Stopwatch Stopwatch = Stopwatch.StartNew();
                         Queue<(int, string)> Queue = new();
                         List<string> List = [];
                         List<int> MatchLineIndexes = [];
@@ -852,8 +915,36 @@ namespace OpenGate.Tools.ReadFile
                         while (true)
                         {
                             long LineStartByte = AbsoluteBytes;
+                            // Discard-phase work is bounded by the
+                            // absolute scan ceiling even though it does
+                            // not count against this segment's budget:
+                            // decoding up to ScanStartByte must terminate
+                            // within the same anti-hang bound as scanning.
+                            // While draining after-context past the
+                            // segment budget, storage is capped by the
+                            // absolute ceiling instead of the exhausted
+                            // remaining budget — otherwise drained lines
+                            // are read back truncated/empty (the budget
+                            // check below still bounds scan work).
+                            long LineBudget =
+                                LineStartByte < Request.ScanStartByte
+                                    ? Math.Max(
+                                        0L,
+                                        AbsoluteMaxScanBytes - LineStartByte
+                                    )
+                                    : Num5 > 0
+                                        ? AbsoluteMaxScanBytes
+                                        : Math.Max(0L, Num - RequestBytes);
+                            if (
+                                LineStartByte < Request.ScanStartByte && LineBudget <= 0
+                            )
+                            {
+                                throw new InvalidOperationException(
+                                    $"ScanStartByte ({Request.ScanStartByte}) is beyond the maximum scannable offset of {AbsoluteMaxScanBytes} bytes. Restart the search from ScanStartByte 0."
+                                );
+                            }
                             string? Text3 = LineReader.ReadLine(
-                                Math.Max(0L, Num - RequestBytes),
+                                LineBudget,
                                 out long LineBytes
                             );
                             if (Text3 == null)
@@ -885,9 +976,40 @@ namespace OpenGate.Tools.ReadFile
                             RequestBytes += LineBytes;
                             if (RequestBytes > Num)
                             {
-                                Flag = true;
-                                NextScanByteValue = LineStartByte;
-                                break;
+                                if (LineStartByte <= Request.ScanStartByte)
+                                {
+                                    // The next complete line does not fit
+                                    // the remaining scan budget and the
+                                    // cursor would not advance: fail with
+                                    // the exact budget that makes progress
+                                    // instead of returning a stuck cursor.
+                                    long MinimumScanBytes =
+                                        (LineStartByte - Request.ScanStartByte) + LineBytes;
+                                    throw new InvalidOperationException(
+                                        $"MaxScanBytes ({Num}) is too small to scan the next complete line; "
+                                        + $"raise MaxScanBytes to at least {MinimumScanBytes} and retry with the same "
+                                        + "MatchOffset, ScanStartByte, and SearchSnapshot."
+                                    );
+                                }
+                                if (Num5 > 0)
+                                {
+                                    // Drain pending after-context before
+                                    // ending the segment: breaking here
+                                    // would drop context lines that the
+                                    // next page's discard phase skips
+                                    // without ever evaluating. The
+                                    // overshoot is bounded by
+                                    // ContextAfterLines lines; a new match
+                                    // during the drain resets it but counts
+                                    // toward MaxMatches, which stops the
+                                    // loop at the cap check below.
+                                }
+                                else
+                                {
+                                    Flag = true;
+                                    NextScanByteValue = LineStartByte;
+                                    break;
+                                }
                             }
                             if (
                                 (Text == "Regex" || Text == "WholeWord")
@@ -982,6 +1104,67 @@ namespace OpenGate.Tools.ReadFile
                                     _ = Queue.Dequeue();
                                 }
                             }
+                        }
+                        // Re-verify handle identity after scanning: a
+                        // writer that changed the file between snapshot
+                        // construction and scanning must not yield a page
+                        // mixing content from two versions under the old
+                        // snapshot. (A writer that changes and restores
+                        // everything mid-scan remains the documented
+                        // same-user residual.)
+                        if (
+                            !PolicyGuard.TryGetHandleIdentity(
+                                "postscan",
+                                StreamObject,
+                                out string PostScanIdentity,
+                                out DateTime PostScanMtime,
+                                out int PostScanNativeError
+                            )
+                        )
+                        {
+                            throw CreateIdentityFailure(PostScanNativeError);
+                        }
+                        if (
+                            !PolicyGuard.TryGetHandleMetadata(
+                                "postscan",
+                                StreamObject,
+                                out long PostScanSize,
+                                out _,
+                                out _,
+                                out _,
+                                out _,
+                                out int PostScanMetadataNativeError,
+                                out string? PostScanMetadataFailureDetail
+                            )
+                        )
+                        {
+                            // Size could not be re-established at all:
+                            // that is a size failure, not evidence the
+                            // file changed during the search.
+                            throw CreateHandleSizeFailure(
+                                PostScanMetadataNativeError,
+                                PostScanMetadataFailureDetail
+                            );
+                        }
+                        if (
+                            PostScanSize != HandleFileSize
+                            || !SnapshotPartEquals(
+                                PostScanMtime.Ticks.ToString(
+                                    "X",
+                                    CultureInfo.InvariantCulture
+                                ),
+                                CurrentSnapshot.Split(':')[4]
+                            )
+                            || !SnapshotPartEquals(
+                                PostScanIdentity,
+                                CurrentSnapshot.Split(':')[5]
+                            )
+                        )
+                        {
+                            throw new SnapshotException(
+                                "FileChanged",
+                                "The file changed during the search, so this page was refused instead of mixing file versions. Restart pagination from MatchOffset 0 and ScanStartByte 0 without SearchSnapshot."
+                            );
                         }
                         string Content =
                             (List.Count == 0)
@@ -1553,7 +1736,20 @@ namespace OpenGate.Tools.ReadFile
             long Position = StreamObject.Position;
             _ = StreamObject.Seek(0L, SeekOrigin.Begin);
             byte[] Array = new byte[4];
-            int Num = StreamObject.Read(Array, 0, Array.Length);
+            // Fill loop: a single Read may return fewer than 4 bytes
+            // before EOF on some filesystems (network redirectors,
+            // filter drivers), which would misdetect multi-byte BOMs.
+            int Num = 0;
+            int ReadTotal = 0;
+            for (; ReadTotal < Array.Length; ReadTotal += Num)
+            {
+                Num = StreamObject.Read(Array, ReadTotal, Array.Length - ReadTotal);
+                if (Num == 0)
+                {
+                    break;
+                }
+            }
+            Num = ReadTotal;
             _ = StreamObject.Seek(Position, SeekOrigin.Begin);
             return Num >= 4 && Array[0] == byte.MaxValue && Array[1] == 254 && Array[2] == 0 && Array[3] == 0
                 ? "UTF32LE"
@@ -1672,6 +1868,14 @@ namespace OpenGate.Tools.ReadFile
                     {
                         RepresentedBytes = Result.BytesReturned.Value;
                     }
+                    if (RepresentedBytes == 0 && Result.BytesReturned.Value > 0)
+                    {
+                        int MinimumCharacters = Result.ContentFormat == "Hex" ? 2 : 4;
+                        throw new InvalidOperationException(
+                            $"MaxOutputCharacters ({Num}) is too small to return a complete {Result.ContentFormat} unit; "
+                            + $"raise MaxOutputCharacters to at least {MinimumCharacters} and retry with the same StartByte."
+                        );
+                    }
                     if (RepresentedBytes < Result.BytesReturned.Value)
                     {
                         Result.BytesReturned = RepresentedBytes;
@@ -1685,43 +1889,76 @@ namespace OpenGate.Tools.ReadFile
                 )
                 {
                     int OriginalStartLine = Result.StartLine.Value;
+                    // Line-atomic output (the same contract as Search):
+                    // trim back to the last complete line and never return
+                    // a fragment. When not even one complete line fits,
+                    // fail with the exact minimum instead of returning a
+                    // partial line whose continuation repeats it.
+                    int MinimumCharacters = Result.Content.Length;
+                    for (int Index = 0; Index < Result.Content.Length; Index++)
+                    {
+                        char Current = Result.Content[Index];
+                        if (Current == '\r' || Current == '\n')
+                        {
+                            int TerminatorLength =
+                                Current == '\r'
+                                && Index + 1 < Result.Content.Length
+                                && Result.Content[Index + 1] == '\n'
+                                    ? 2
+                                    : 1;
+                            MinimumCharacters = Index + TerminatorLength;
+                            break;
+                        }
+                    }
                     if (Num2 == 0)
                     {
-                        Result.StartLine = null;
-                        Result.EndLine = null;
-                        Result.LinesReturned = 0;
-                        Result.NextStartLine = OriginalStartLine;
+                        throw new InvalidOperationException(
+                            $"MaxOutputCharacters ({Num}) is too small to return a complete line; "
+                            + $"raise MaxOutputCharacters to at least {MinimumCharacters} and retry with the same "
+                            + (Result.Mode == "Tail" ? "LineCount." : "StartLine and LineCount.")
+                        );
+                    }
+                    string Candidate = Result.Content[..Num2];
+                    int NewlineCount = Candidate.Count('\n');
+                    int CompleteLines;
+                    int LastReturnedLine;
+                    if (Candidate.EndsWith('\n'))
+                    {
+                        CompleteLines = NewlineCount;
+                        LastReturnedLine = OriginalStartLine + CompleteLines - 1;
+                        Result.NextStartLine =
+                            Result.Mode == "Tail" ? null : OriginalStartLine + CompleteLines;
+                    }
+                    else if (
+                        Num2 < Result.Content.Length
+                        && (Result.Content[Num2] == '\n' || Result.Content[Num2] == '\r')
+                    )
+                    {
+                        CompleteLines = NewlineCount + 1;
+                        LastReturnedLine = OriginalStartLine + CompleteLines - 1;
+                        Result.NextStartLine =
+                            Result.Mode == "Tail" ? null : LastReturnedLine + 1;
                     }
                     else
                     {
-                        string Candidate = Result.Content[..Num2];
-                        int NewlineCount = Candidate.Count('\n');
-                        int CompleteLines;
-                        int LastReturnedLine;
-                        if (Candidate.EndsWith('\n'))
+                        int LastNewline = Result.Content.LastIndexOf('\n', Num2 - 1);
+                        int TrimmedCut = LastNewline >= 0 ? LastNewline + 1 : 0;
+                        if (TrimmedCut == 0)
                         {
-                            CompleteLines = NewlineCount;
-                            LastReturnedLine = OriginalStartLine + CompleteLines - 1;
-                            Result.NextStartLine = OriginalStartLine + CompleteLines;
+                            throw new InvalidOperationException(
+                                $"MaxOutputCharacters ({Num}) is too small to return a complete line; "
+                                + $"raise MaxOutputCharacters to at least {MinimumCharacters} and retry with the same "
+                                + (Result.Mode == "Tail" ? "LineCount." : "StartLine and LineCount.")
+                            );
                         }
-                        else if (
-                            Num2 < Result.Content.Length
-                            && (Result.Content[Num2] == '\n' || Result.Content[Num2] == '\r')
-                        )
-                        {
-                            CompleteLines = NewlineCount + 1;
-                            LastReturnedLine = OriginalStartLine + CompleteLines - 1;
-                            Result.NextStartLine = LastReturnedLine + 1;
-                        }
-                        else
-                        {
-                            CompleteLines = NewlineCount + 1;
-                            LastReturnedLine = OriginalStartLine + CompleteLines - 1;
-                            Result.NextStartLine = LastReturnedLine;
-                        }
-                        Result.LinesReturned = CompleteLines;
-                        Result.EndLine = LastReturnedLine;
+                        Num2 = TrimmedCut;
+                        CompleteLines = Result.Content.AsSpan()[..Num2].Count('\n');
+                        LastReturnedLine = OriginalStartLine + CompleteLines - 1;
+                        Result.NextStartLine =
+                            Result.Mode == "Tail" ? null : OriginalStartLine + CompleteLines;
                     }
+                    Result.LinesReturned = CompleteLines;
+                    Result.EndLine = LastReturnedLine;
                 }
                 else if (Result.Mode == "Search" && Result.MatchCount.HasValue)
                 {
@@ -1827,56 +2064,285 @@ namespace OpenGate.Tools.ReadFile
             string FullPath,
             string SearchMode,
             string SearchQuery,
-            bool CaseSensitive
+            bool CaseSensitive,
+            string EncodingName,
+            string DecodingErrors
         )
         {
-            // Snapshot identity v2: "{size}:{contentHash}:{pathHash}:{searchHash}"
-            // (16 hex chars per hash). The content hash is over the same
-            // opened handle (bounded by the absolute scan ceiling), so a
-            // same-size rewrite with restored timestamps is still
-            // detected; the path and search fingerprints let validation
-            // distinguish a snapshot belonging to another file or search
-            // from an actual modification of this file.
+            // Snapshot identity v3:
+            // "{size}:{contentHash}:{pathHash}:{searchHash}:{mtimeTicksHex}:{volumeHex16}-{fileIdHex}"
+            // (16 hex chars per hash; volume serial is the full 64-bit
+            // value; file ID is 128-bit via FileIdInfo, or the 64-bit
+            // basic-info index on the documented fallback). The content
+            // hash covers the same opened handle: the prefix up to the
+            // absolute scan ceiling, a 1 MiB middle sample from the
+            // midpoint of the unsampled interval beyond that prefix,
+            // and the final 1 MiB. Same-size rewrites with restored
+            // timestamps are therefore detected inside sampled regions;
+            // edits in unsampled regions are caught by modification
+            // time and file identity unless the timestamp is restored
+            // (the documented same-user limitation). The path and
+            // search fingerprints let validation distinguish a snapshot
+            // belonging to another file or search from an actual
+            // modification of this file. Identity retrieval failure
+            // aborts issuance (fail closed).
             long Position = StreamObject.Position;
             try
             {
-                _ = StreamObject.Seek(0L, SeekOrigin.Begin);
-                long Remaining = Math.Min(FileSize, AbsoluteMaxScanBytes);
+                if (
+                    !PolicyGuard.TryGetHandleIdentity(
+                        "presnapshot",
+                        StreamObject,
+                        out string FileIdentity,
+                        out DateTime LastWriteUtc,
+                        out int IdentityNativeError
+                    )
+                )
+                {
+                    // Never issue a trusted snapshot backed by placeholder
+                    // identity values: without a verifiable handle
+                    // identity the continuation guarantees cannot be made.
+                    throw CreateIdentityFailure(IdentityNativeError);
+                }
+                if (
+                    !PolicyGuard.TryGetHandleMetadata(
+                        "presnapshot",
+                        StreamObject,
+                        out long PreSize,
+                        out _,
+                        out _,
+                        out _,
+                        out _,
+                        out int PreMetadataNativeError,
+                        out string? PreMetadataFailureDetail
+                    )
+                )
+                {
+                    throw CreateHandleSizeFailure(
+                        PreMetadataNativeError,
+                        PreMetadataFailureDetail
+                    );
+                }
+                if (PreSize != FileSize)
+                {
+                    throw new SnapshotException(
+                        "FileChanged",
+                        "The file changed during snapshot construction, so no snapshot was issued for this file. Restart pagination from MatchOffset 0 and ScanStartByte 0 without SearchSnapshot."
+                    );
+                }
                 using IncrementalHash Hasher = IncrementalHash.CreateHash(
                     HashAlgorithmName.SHA256
                 );
                 byte[] Buffer = new byte[81920];
-                while (Remaining > 0)
+                HashExactSnapshotRegion(
+                    StreamObject,
+                    Hasher,
+                    Buffer,
+                    0,
+                    Math.Min(PreSize, AbsoluteMaxScanBytes),
+                    "prefix"
+                );
+                if (PreSize > AbsoluteMaxScanBytes)
                 {
-                    int Read = StreamObject.Read(
-                        Buffer,
-                        0,
-                        (int)Math.Min(Buffer.Length, Remaining)
-                    );
-                    if (Read == 0)
+                    // Middle sample taken from the midpoint of the
+                    // actually-unsampled interval
+                    // [AbsoluteMaxScanBytes, FileSize - 1 MiB), never from
+                    // the absolute file midpoint (which lies inside the
+                    // already-hashed prefix for files under 1 GiB).
+                    long TailStart = Math.Max(AbsoluteMaxScanBytes, PreSize - (1L << 20));
+                    long GapLength = TailStart - AbsoluteMaxScanBytes;
+                    if (GapLength > 0)
                     {
-                        break;
+                        long SampleLength = Math.Min(1L << 20, GapLength);
+                        long SampleStart =
+                            AbsoluteMaxScanBytes + ((GapLength - SampleLength) / 2);
+                        HashExactSnapshotRegion(
+                            StreamObject,
+                            Hasher,
+                            Buffer,
+                            SampleStart,
+                            SampleLength,
+                            "middle"
+                        );
                     }
-                    Hasher.AppendData(Buffer, 0, Read);
-                    Remaining -= Read;
+                    HashExactSnapshotRegion(
+                        StreamObject,
+                        Hasher,
+                        Buffer,
+                        TailStart,
+                        PreSize - TailStart,
+                        "tail"
+                    );
                 }
                 string ContentHash = Convert.ToHexString(Hasher.GetCurrentHash())[..16];
+                // Path identity is case-insensitive on Windows: casing
+                // variants of the same path must not read as a
+                // different file.
                 string PathHash = Convert.ToHexString(
-                    SHA256.HashData(Encoding.UTF8.GetBytes(FullPath))
+                    SHA256.HashData(
+                        Encoding.UTF8.GetBytes(FullPath.ToUpperInvariant())
+                    )
                 )[..16];
+                // The search fingerprint binds the decoding contract as
+                // well as the query: changing Encoding/DecodingErrors
+                // between pages changes line boundaries and the
+                // ScanStartByte coordinate system, so it is a
+                // different search, not a continuation.
                 string SearchHash = Convert.ToHexString(
                     SHA256.HashData(
                         Encoding.UTF8.GetBytes(
-                            $"{SearchMode}\n{(CaseSensitive ? "1" : "0")}\n{SearchQuery}"
+                            $"{SearchMode}\n{(CaseSensitive ? "1" : "0")}\n{SearchQuery}\n{EncodingName}\n{DecodingErrors.ToUpperInvariant()}"
                         )
                     )
                 )[..16];
-                return $"{FileSize}:{ContentHash}:{PathHash}:{SearchHash}";
+                if (
+                    !PolicyGuard.TryGetHandleIdentity(
+                        "postsnapshot",
+                        StreamObject,
+                        out string PostIdentity,
+                        out DateTime PostMtime,
+                        out int PostIdentityNativeError
+                    )
+                )
+                {
+                    throw CreateIdentityFailure(PostIdentityNativeError);
+                }
+                if (
+                    !PolicyGuard.TryGetHandleMetadata(
+                        "postsnapshot",
+                        StreamObject,
+                        out long PostSize,
+                        out _,
+                        out _,
+                        out _,
+                        out _,
+                        out int PostMetadataNativeError,
+                        out string? PostMetadataFailureDetail
+                    )
+                )
+                {
+                    // Size could not be re-established at all: that is
+                    // a size failure, not evidence the file changed
+                    // during snapshot construction.
+                    throw CreateHandleSizeFailure(
+                        PostMetadataNativeError,
+                        PostMetadataFailureDetail
+                    );
+                }
+                if (
+                    PostSize != PreSize
+                    || !string.Equals(
+                        PostIdentity,
+                        FileIdentity,
+                        StringComparison.OrdinalIgnoreCase
+                    )
+                    || PostMtime.Ticks != LastWriteUtc.Ticks
+                )
+                {
+                    throw new SnapshotException(
+                        "FileChanged",
+                        "The file changed during snapshot construction, so no snapshot was issued for this file. Restart pagination from MatchOffset 0 and ScanStartByte 0 without SearchSnapshot."
+                    );
+                }
+                string MtimePart = LastWriteUtc.Ticks.ToString("X", CultureInfo.InvariantCulture);
+                return $"{PreSize}:{ContentHash}:{PathHash}:{SearchHash}:{MtimePart}:{FileIdentity}";
             }
             finally
             {
                 _ = StreamObject.Seek(Position, SeekOrigin.Begin);
             }
+        }
+
+        private static void HashExactSnapshotRegion(
+            FileStream StreamObject,
+            IncrementalHash Hasher,
+            byte[] Buffer,
+            long Start,
+            long Length,
+            string RegionName
+        )
+        {
+            // Exact-read contract: short reads are continued, but a zero
+            // read before the region is complete (premature EOF from a
+            // concurrent truncation) aborts snapshot issuance instead of
+            // hashing a partial region under the original size.
+            _ = StreamObject.Seek(Start, SeekOrigin.Begin);
+            long Remaining = Length;
+            while (Remaining > 0)
+            {
+                int Read = StreamObject.Read(
+                    Buffer,
+                    0,
+                    (int)Math.Min(Buffer.Length, Remaining)
+                );
+                if (Read == 0)
+                {
+                    throw new SnapshotException(
+                        "FileChanged",
+                        $"Snapshot sampling encountered premature end of file in the {RegionName} region, so no snapshot was issued for this file. Restart pagination from MatchOffset 0 and ScanStartByte 0 without SearchSnapshot."
+                    );
+                }
+                Hasher.AppendData(Buffer, 0, Read);
+                Remaining -= Read;
+            }
+        }
+
+        // Size-establishment failures are not identity failures: the
+        // opened file may be perfectly identifiable while its size
+        // could not be read from the handle. Preserve the native cause
+        // (Win32 code and/or the failing operation) so size and
+        // identity failures stay distinguishable.
+        private static SnapshotException CreateHandleSizeFailure(
+            int NativeError,
+            string? FailureDetail
+        )
+        {
+            string Message =
+                "A verified file size could not be established for the opened file";
+            if (NativeError != 0)
+            {
+                Message += $" (Win32 error {NativeError})";
+            }
+            Message +=
+                ", so the request was refused instead of using path-based metadata.";
+            if (!string.IsNullOrEmpty(FailureDetail))
+            {
+                Message += $" Cause: {FailureDetail}.";
+            }
+            return new SnapshotException("FileSizeUnavailable", Message);
+        }
+
+        private static SnapshotException CreateIdentityFailure(int NativeError)
+        {
+            return new SnapshotException(
+                NativeError != 0 ? "NativeOperationFailed" : "FileIdentityUnavailable",
+                NativeError != 0
+                    ? $"A verified file identity could not be established for SearchSnapshot (Win32 error {NativeError}), so Search pagination is unavailable for this file."
+                    : "A verified file identity could not be established for SearchSnapshot, so Search pagination is unavailable for this file."
+            );
+        }
+
+        // Cheap structural pre-check so a garbage snapshot is refused
+        // before snapshot construction hashes up to the scan ceiling.
+        // Full classification (including legacy-downgrade refusal)
+        // still happens in ValidateSearchSnapshot.
+        private static bool IsSyntacticallyValidSnapshot(string Supplied)
+        {
+            string[] Parts = Supplied.Split(':');
+            if (Parts.Length is 2 or 4)
+            {
+                return long.TryParse(Parts[0], out long LegacySize)
+                    && LegacySize >= 0
+                    && IsSnapshotHexPart(Parts[1], 16);
+            }
+            return Parts.Length == 6
+                && long.TryParse(Parts[0], out long Size)
+                && Size >= 0
+                && IsSnapshotHexPart(Parts[1], 16)
+                && IsSnapshotHexPart(Parts[2], 16)
+                && IsSnapshotHexPart(Parts[3], 16)
+                && TryParseSnapshotTicks(Parts[4], out _)
+                && IsValidSnapshotIdentityPart(Parts[5]);
         }
 
         private static bool IsSnapshotHexPart(string Value, int Length)
@@ -1893,9 +2359,12 @@ namespace OpenGate.Tools.ReadFile
         // mismatch a file change: malformed/corrupted snapshots, a
         // snapshot belonging to another file, a snapshot from a
         // different search, and an actual modification of this file are
-        // reported distinctly. Legacy two-part snapshots (size:hash,
-        // issued before path/search fingerprints existed) cannot
-        // distinguish modification from a foreign file and say so.
+        // reported distinctly. Only the current six-component format
+        // (size, content, path, search, modification time, and
+        // volume+file identity) is accepted: legacy two- and
+        // four-component snapshots — including a current snapshot
+        // truncated to drop identity components — are refused as
+        // downgrades, never silently validated with weaker guarantees.
         // Every refusal is a hard error: no partial or mixed results.
         private static void ValidateSearchSnapshot(string? Supplied, string CurrentSnapshot)
         {
@@ -1907,53 +2376,128 @@ namespace OpenGate.Tools.ReadFile
                 "Restart pagination from MatchOffset 0 and ScanStartByte 0 without SearchSnapshot.";
             string[] SuppliedParts = Supplied.Split(':');
             string[] CurrentParts = CurrentSnapshot.Split(':');
+            if (SuppliedParts.Length is 2 or 4)
+            {
+                bool BasicMalformed =
+                    !long.TryParse(SuppliedParts[0], out long LegacySize)
+                    || LegacySize < 0
+                    || !IsSnapshotHexPart(SuppliedParts[1], 16);
+                if (BasicMalformed)
+                {
+                    throw new SnapshotException(
+                        "InvalidSnapshot",
+                        "SearchSnapshot is malformed or corrupted. " + Restart
+                    );
+                }
+                throw new SnapshotException(
+                    "InvalidSnapshot",
+                    "SearchSnapshot is a legacy snapshot without full file-identity verification and is no longer accepted; downgraded snapshots are refused. "
+                    + Restart
+                );
+            }
+            ulong SuppliedTicks = 0;
+            bool MtimeValid =
+                SuppliedParts.Length == 6
+                && TryParseSnapshotTicks(SuppliedParts[4], out SuppliedTicks);
             bool Malformed =
-                SuppliedParts.Length is not (2 or 4)
+                SuppliedParts.Length != 6
                 || !long.TryParse(SuppliedParts[0], out long SuppliedSize)
                 || SuppliedSize < 0
                 || !IsSnapshotHexPart(SuppliedParts[1], 16)
-                || (
-                    SuppliedParts.Length == 4
-                    && (!IsSnapshotHexPart(SuppliedParts[2], 16) || !IsSnapshotHexPart(SuppliedParts[3], 16))
-                );
+                || !IsSnapshotHexPart(SuppliedParts[2], 16)
+                || !IsSnapshotHexPart(SuppliedParts[3], 16)
+                || !MtimeValid
+                || !IsValidSnapshotIdentityPart(SuppliedParts[5]);
             if (Malformed)
             {
-                throw new InvalidOperationException(
+                throw new SnapshotException(
+                    "InvalidSnapshot",
                     "SearchSnapshot is malformed or corrupted. " + Restart
+                );
+            }
+            if (!SnapshotPartEquals(SuppliedParts[2], CurrentParts[2]))
+            {
+                throw new SnapshotException(
+                    "InvalidSnapshot",
+                    "SearchSnapshot belongs to a different file. " + Restart
                 );
             }
             bool SizeMatches = SnapshotPartEquals(SuppliedParts[0], CurrentParts[0]);
             bool ContentMatches = SnapshotPartEquals(SuppliedParts[1], CurrentParts[1]);
-            if (SuppliedParts.Length == 4)
-            {
-                if (!SnapshotPartEquals(SuppliedParts[2], CurrentParts[2]))
-                {
-                    throw new InvalidOperationException(
-                        "SearchSnapshot belongs to a different file. " + Restart
-                    );
-                }
-                if (!SizeMatches || !ContentMatches)
-                {
-                    throw new InvalidOperationException(
-                        "The file changed since the previous search page. " + Restart
-                    );
-                }
-                if (!SnapshotPartEquals(SuppliedParts[3], CurrentParts[3]))
-                {
-                    throw new InvalidOperationException(
-                        "SearchSnapshot belongs to a different search (the query or matching options changed). "
-                        + Restart
-                    );
-                }
-                return;
-            }
             if (!SizeMatches || !ContentMatches)
             {
-                throw new InvalidOperationException(
-                    "The file changed since the previous search page, or this snapshot belongs to another file. "
+                throw new SnapshotException(
+                    "FileChanged",
+                    "The file changed since the previous search page. " + Restart
+                );
+            }
+            if (!SnapshotPartEquals(SuppliedParts[3], CurrentParts[3]))
+            {
+                throw new SnapshotException(
+                    "InvalidSnapshot",
+                    "SearchSnapshot belongs to a different search (the query or matching options changed). "
                     + Restart
                 );
             }
+            bool MtimeMatches =
+                TryParseSnapshotTicks(CurrentParts[4], out ulong CurrentTicks)
+                && SuppliedTicks == CurrentTicks;
+            if (
+                !MtimeMatches
+                || !SnapshotPartEquals(SuppliedParts[5], CurrentParts[5])
+            )
+            {
+                throw new SnapshotException(
+                    "FileChanged",
+                    "The file changed since the previous search page. " + Restart
+                );
+            }
+        }
+
+        // Strict snapshot timestamp parsing: 1–16 hex digits (invariant
+        // culture), numeric value within the valid .NET DateTime tick
+        // range [0, 3155378975999999999]. The snapshot component is
+        // .NET DateTime.Ticks (counting from 0001-01-01), not raw
+        // FILETIME (counting from 1601-01-01): a token value of 0 is
+        // DateTime.MinValue ticks and is syntactically valid, while a
+        // native FILETIME of 0 converts to DateTime ticks
+        // 504911232000000000 (hex 0701CE1722770000) before serialization.
+        // Comparison is numeric, so case and leading-zero padding
+        // normalize instead of mismatching as changed files.
+        private static bool TryParseSnapshotTicks(string Value, out ulong Ticks)
+        {
+            Ticks = 0;
+            if (Value.Length == 0 || Value.Length > 16)
+            {
+                return false;
+            }
+            if (
+                !ulong.TryParse(
+                    Value,
+                    NumberStyles.AllowHexSpecifier,
+                    CultureInfo.InvariantCulture,
+                    out ulong Parsed
+                )
+            )
+            {
+                return false;
+            }
+            if (Parsed > 3155378975999999999UL)
+            {
+                return false;
+            }
+            Ticks = Parsed;
+            return true;
+        }
+
+        private static bool IsValidSnapshotIdentityPart(string Value)
+        {
+            string[] SubParts = Value.Split('-');
+            return SubParts.Length == 2
+                && IsSnapshotHexPart(SubParts[0], 16)
+                && (IsSnapshotHexPart(SubParts[1], 16) || IsSnapshotHexPart(SubParts[1], 32))
+                && SubParts[0].Any(ValueChar => ValueChar != '0')
+                && SubParts[1].Any(ValueChar => ValueChar != '0');
         }
 
         private static string ComputeSHA256(FileStream StreamObject)

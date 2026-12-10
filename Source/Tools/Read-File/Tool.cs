@@ -125,23 +125,24 @@ namespace OpenGate.Tools.ReadFile
                 ["ContentFormat"] = ["Plain", "Numbered", "Hex", "Base64"],
                 ["NewlineMode"] = ["Preserve", "LF", "CRLF"],
             };
-            string[] NumericFields =
+            // Numeric fields split by their bound parameter types
+            // (see Request): values outside an Int32 parameter's range
+            // would otherwise pass this Int64 check and fail later in
+            // MCP binding behind a generic invocation error.
+            string[] Int32Fields =
             [
                 "StartLine",
                 "EndLine",
                 "LineCount",
-                "StartByte",
                 "ByteCount",
-                "MaxScanBytes",
                 "MaxMatches",
-                "MatchOffset",
-                "ScanStartByte",
                 "ContextBeforeLines",
                 "ContextAfterLines",
                 "MaxOutputCharacters",
             ];
+            string[] Int64Fields = ["StartByte", "MaxScanBytes", "MatchOffset", "ScanStartByte"];
             string[] BooleanFields = ["IncludeMetadata", "IncludeSHA256", "CaseSensitive"];
-            string[] StringFields = ["Path", "SearchQuery"];
+            string[] StringFields = ["Path", "SearchQuery", "SearchSnapshot"];
             foreach (KeyValuePair<string, JsonElement> Entry in Arguments)
             {
                 string FieldName = Entry.Key;
@@ -169,7 +170,21 @@ namespace OpenGate.Tools.ReadFile
                         );
                     }
                 }
-                else if (NumericFields.Contains(FieldName, StringComparer.OrdinalIgnoreCase))
+                else if (Int32Fields.Contains(FieldName, StringComparer.OrdinalIgnoreCase))
+                {
+                    if (Value.ValueKind != JsonValueKind.Number)
+                    {
+                        return $"Invalid request parameters: {FieldName} must be a number.";
+                    }
+                    if (!Value.TryGetInt32(out _))
+                    {
+                        return (
+                            $"Invalid request parameters: {FieldName} must be an integer "
+                            + "between -2147483648 and 2147483647."
+                        );
+                    }
+                }
+                else if (Int64Fields.Contains(FieldName, StringComparer.OrdinalIgnoreCase))
                 {
                     if (Value.ValueKind != JsonValueKind.Number)
                     {
@@ -264,7 +279,7 @@ namespace OpenGate.Tools.ReadFile
             )]
                 long ScanStartByte = 0,
             [Description(
-                "Snapshot identifier from a previous Search response (SearchSnapshot). Pass it unchanged on every continuation page. When supplied, the request is refused if the snapshot is corrupted or the file changed since that page was produced; restart from MatchOffset 0 and ScanStartByte 0 without SearchSnapshot."
+                "Snapshot identifier from a previous Search response (SearchSnapshot), in the current strict six-component format. Pass it unchanged on every continuation page. Malformed snapshots, legacy or downgraded snapshots without full file-identity verification, snapshots from another file or search, and files changed since that page was produced are each refused with their specific reason; restart from MatchOffset 0 and ScanStartByte 0 without SearchSnapshot."
             )]
                 string? SearchSnapshot = null,
             [Description(
@@ -298,7 +313,7 @@ namespace OpenGate.Tools.ReadFile
             )]
                 bool IncludeSHA256 = false,
             [Description(
-                "Maximum characters in returned content (integer, range 1 to 8000000). Longer results are truncated with continuation fields. Search pages never split a line, a line-number prefix, or a CRLF pair: if the limit cannot hold the next complete match line, the request fails with a too-small-limit error naming the minimum needed — retry with the same MatchOffset, ScanStartByte, and SearchSnapshot and a larger value."
+                "Maximum characters in returned content (integer, range 1 to 8000000). Longer results are truncated with continuation fields. Text, Lines, Tail, and Search pages never split a line, a line-number prefix, or a CRLF pair, and Bytes pages never split a Hex/Base64 unit: if the limit cannot hold the next complete line (or unit), the request fails with a too-small-limit error naming the minimum needed — retry with the same continuation state and a larger value."
             )]
                 int? MaxOutputCharacters = null,
             IProgress<ProgressNotificationValue>? Progress = null

@@ -323,10 +323,11 @@ namespace OpenGate.Server.Security
             bool RequireFinalPath = false
         )
         {
-            if (AllowNetworkPaths && AllowHiddenOrSystemFiles && !RequireFinalPath)
-            {
-                return string.Empty;
-            }
+            // The final path is always resolved: device/ADS/reserved-name
+            // bans are unconditional (not permission-gated), so they must
+            // be revalidated against the opened handle's actual target —
+            // a link can point at a stream or device the supplied path
+            // never mentions.
             string FinalPath;
             try
             {
@@ -344,6 +345,20 @@ namespace OpenGate.Server.Security
                 );
             }
             string NormalizedPath = NormalizeFinalPath(FinalPath);
+            if (IsDevicePath(NormalizedPath))
+            {
+                throw new InvalidOperationException("Device paths are not allowed.");
+            }
+            if (HasAlternateDataStreamSyntax(NormalizedPath))
+            {
+                throw new InvalidOperationException(
+                    "Alternate data streams are not allowed."
+                );
+            }
+            if (IsReservedDeviceName(NormalizedPath))
+            {
+                throw new InvalidOperationException("Device paths are not allowed.");
+            }
             if (!AllowNetworkPaths && IsNetworkPath(NormalizedPath))
             {
                 throw new InvalidOperationException(
@@ -639,7 +654,11 @@ namespace OpenGate.Server.Security
             // check against it misses forward-slash rooted paths and
             // would leave the drive colon in place (false ADS positive
             // for perfectly ordinary "D:/..." paths).
-            if (Text.Length >= 2 && Text[1] == ':' && char.IsLetter(Text[0]))
+            if (
+                Text.Length >= 2
+                && Text[1] == ':'
+                && (Text[0] is >= 'A' and <= 'Z' or >= 'a' and <= 'z')
+            )
             {
                 Text = Text[2..];
             }

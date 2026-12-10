@@ -43,7 +43,7 @@ namespace OpenGate.Tools.ReadFile
         public bool Truncated { get; set; }
 
         [Description(
-            "Line to pass as StartLine to continue a truncated line-based read, when applicable. Always null in Search mode. Inclusive: when output was cut mid-line, this is that partial line's number, so resuming re-reads the complete line (already-seen prefix repeats, nothing is skipped). Always null in Tail mode: the tail window is anchored at end-of-file, and Truncated plus StartLine show whether earlier lines exist before the returned window."
+            "Line to pass as StartLine to continue a truncated Text/Lines read, when applicable. Always null in Search and Tail modes (Tail is anchored at end-of-file; Truncated plus StartLine show whether earlier lines exist before the returned window). Text/Lines output is line-atomic: pages end at complete lines and this is the first unread line; a budget too small for one complete line fails with a too-small error instead of returning a fragment to repeat."
         )]
         public int? NextStartLine { get; set; }
 
@@ -68,7 +68,7 @@ namespace OpenGate.Tools.ReadFile
         public long? NextScanByte { get; set; }
 
         [Description(
-            "Identity of the file snapshot this Search page was produced from (size and content hash, plus path and search fingerprints). Pass it back unchanged as SearchSnapshot on every continuation page: malformed snapshots, snapshots from another file or search, and file changes are each refused with their specific reason instead of silently mixing results from two file versions."
+            "Identity of the file snapshot this Search page was produced from (size, sampled content hash, path and search fingerprints, modification time, and filesystem identity from the opened handle). Primary identity is a 64-bit volume serial plus a 128-bit file identifier; on filesystems without FileIdInfo support the fallback identity is the 64-bit volume field (32-bit basic-info serial zero-extended) plus a 64-bit file index, restricted to explicitly unsupported-filesystem errors — unexpected identity failures refuse the search instead of issuing a snapshot. Pass it back unchanged as SearchSnapshot on every continuation page: malformed snapshots, snapshots from another file or search, file changes, and legacy/downgraded snapshots without full identity verification are each refused with their specific reason instead of silently mixing results."
         )]
         public string? SearchSnapshot { get; set; }
 

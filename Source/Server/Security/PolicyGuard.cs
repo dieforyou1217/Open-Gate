@@ -78,7 +78,12 @@ namespace OpenGate.Server.Security
                     }
                 }
             }
-            catch (Exception Ex) when (Ex is IOException or UnauthorizedAccessException)
+            catch (Exception Ex)
+                when (Ex
+                    is IOException
+                        or UnauthorizedAccessException
+                        or ArgumentException
+                        or NotSupportedException)
             {
                 TargetResolutionFailed = true;
             }
@@ -144,11 +149,18 @@ namespace OpenGate.Server.Security
                 if (Handle == new IntPtr(-1))
                 {
                     int Error = Marshal.GetLastWin32Error();
-                    if (Error == 122)
+                    if (Error is 122 or 234)
                     {
-                        // ERROR_INSUFFICIENT_BUFFER: StringLength holds the
-                        // required size; retry with a larger buffer.
-                        BufferSize = Math.Max((int)StringLength, BufferSize * 2);
+                        // ERROR_INSUFFICIENT_BUFFER / ERROR_MORE_DATA:
+                        // StringLength holds the required size; retry
+                        // with a larger buffer.
+                        int RequiredSize = (int)StringLength + 1;
+                        if (RequiredSize > 131072)
+                        {
+                            EnumerationComplete = false;
+                            return Names;
+                        }
+                        BufferSize = Math.Max(RequiredSize, BufferSize * 2);
                         continue;
                     }
                     if (Error is 5 or 32)
@@ -190,9 +202,15 @@ namespace OpenGate.Server.Security
                             // enumeration complete.
                             break;
                         }
-                        if (Error == 122)
+                        if (Error is 122 or 234)
                         {
-                            BufferSize = Math.Max((int)StringLength, BufferSize * 2);
+                            int RequiredSize = (int)StringLength + 1;
+                            if (RequiredSize > 131072)
+                            {
+                                EnumerationComplete = false;
+                                break;
+                            }
+                            BufferSize = Math.Max(RequiredSize, BufferSize * 2);
                             Restart = true;
                             break;
                         }
@@ -237,35 +255,647 @@ namespace OpenGate.Server.Security
             return true;
         }
 
+        // FILE_INFO_BY_HANDLE_CLASS values (minwinbase.h):
+        // FileBasicInfo = 0, FileIdInfo = 18. Note FileDispositionInfo
+        // is 4 and is a Set-only class — passing it to
+        // GetFileInformationByHandleEx must never be used to retrieve
+        // identity (it silently falls back and masks the defect).
+        private const int FileBasicInfoClass = 0;
+
+        private const int FileIdInfoClass = 18;
+
+        // Verified handle identity for Search snapshots: the full
+        // 64-bit volume serial plus the complete 128-bit file ID from
+        // GetFileInformationByHandleEx(FileIdInfo), falling back to
+        // the basic volume serial + 64-bit file index only when every
+        // extended-call failure is an explicitly unsupported-filesystem
+        // error (ERROR_INVALID_FUNCTION / ERROR_NOT_SUPPORTED). Any
+        // unexpected failure — including a partial success paired with
+        // an unexpected failure in the other call — fails closed with
+        // the native error preserved in NativeError, never a silent
+        // downgrade. Returns false (with an empty identity) whenever a
+        // trustworthy complete identity cannot be established; callers
+        // must fail closed rather than issue placeholder identities.
+        // A file index alone is not globally unique, so the volume
+        // serial is always part of the returned identity, and the
+        // fallback applies the same nonzero-component rules as the
+        // snapshot validator. Fallback volume serials are the 32-bit
+        // basic-info value zero-extended into the 64-bit field.
+        internal static bool TryGetHandleIdentity(
+            string Phase,
+            FileStream Stream,
+            out string FileIdentity,
+            out DateTime LastWriteUtc,
+            out int NativeError
+        )
+        {
+            FileIdentity = string.Empty;
+            LastWriteUtc = default;
+            NativeError = 0;
+            nint Handle = Stream.SafeFileHandle.DangerousGetHandle();
+            byte[] FileIdBuffer = new byte[24];
+            bool FileIdOk;
+            int FileIdError;
+            if (TrySimulateIdentityFailure("fileid", Phase, out int SimulatedFileIdError))
+            {
+                FileIdOk = false;
+                FileIdError = SimulatedFileIdError;
+            }
+            else
+            {
+                FileIdOk = GetFileInformationByHandleEx(
+                    Handle,
+                    FileIdInfoClass,
+                    FileIdBuffer,
+                    (uint)FileIdBuffer.Length
+                );
+                FileIdError = FileIdOk ? 0 : Marshal.GetLastWin32Error();
+            }
+            byte[] BasicBuffer = new byte[40];
+            bool BasicOk;
+            int BasicError;
+            if (TrySimulateIdentityFailure("basic", Phase, out int SimulatedBasicError))
+            {
+                BasicOk = false;
+                BasicError = SimulatedBasicError;
+            }
+            else
+            {
+                BasicOk = GetFileInformationByHandleEx(
+                    Handle,
+                    FileBasicInfoClass,
+                    BasicBuffer,
+                    (uint)BasicBuffer.Length
+                );
+                BasicError = BasicOk ? 0 : Marshal.GetLastWin32Error();
+            }
+            if (FileIdOk && BasicOk)
+            {
+                ulong VolumeSerial = BitConverter.ToUInt64(FileIdBuffer, 0);
+                long LastWriteTicks = BitConverter.ToInt64(BasicBuffer, 16);
+                bool FileIdNonZero = FileIdBuffer.Skip(8).Any(Value => Value != 0);
+                if (
+                    VolumeSerial == 0
+                    || !FileIdNonZero
+                    || !TryFromFileTime(
+                        MaybeOverrideFileTimeTicks("lastwrite", LastWriteTicks),
+                        out DateTime ExLastWriteUtc
+                    )
+                )
+                {
+                    return false;
+                }
+                string FileIdHex = Convert.ToHexString(FileIdBuffer.AsSpan(8));
+                FileIdentity = $"{VolumeSerial:X16}-{FileIdHex}";
+                LastWriteUtc = ExLastWriteUtc;
+                return true;
+            }
+            IdentityApiOutcome FileIdOutcome = FileIdOk
+                ? IdentityApiOutcome.Success
+                : ClassifyIdentityApiError(FileIdError);
+            IdentityApiOutcome BasicOutcome = BasicOk
+                ? IdentityApiOutcome.Success
+                : ClassifyIdentityApiError(BasicError);
+            if (
+                FileIdOutcome == IdentityApiOutcome.Unexpected
+                || BasicOutcome == IdentityApiOutcome.Unexpected
+            )
+            {
+                // Any unexpected failure — access denied, invalid
+                // handle, network or transient device errors, partial
+                // metadata, or anything unclassified — fails closed
+                // with the exact native error preserved, even when the
+                // other extended call succeeded. No legacy downgrade.
+                NativeError =
+                    FileIdOutcome == IdentityApiOutcome.Unexpected ? FileIdError : BasicError;
+                FileIdentity = string.Empty;
+                LastWriteUtc = default;
+                return false;
+            }
+            // Every failure so far is an explicitly unsupported
+            // filesystem condition (or a partial extended success):
+            // the legacy basic-info fallback may assemble a complete
+            // volume+index+mtime identity under the same validity rules.
+            if (!GetFileInformationByHandle(Handle, out ByHandleFileInformation Info))
+            {
+                NativeError = Marshal.GetLastWin32Error();
+                FileIdentity = string.Empty;
+                LastWriteUtc = default;
+                return false;
+            }
+            ulong FileIndex = ((ulong)Info.FileIndexHigh << 32) | Info.FileIndexLow;
+            if (
+                Info.VolumeSerialNumber == 0
+                || FileIndex == 0
+                || !TryFromFileTime(
+                    MaybeOverrideFileTimeTicks("lastwrite", Info.LastWriteTime),
+                    out DateTime LegacyLastWriteUtc
+                )
+            )
+            {
+                FileIdentity = string.Empty;
+                LastWriteUtc = default;
+                return false;
+            }
+            LastWriteUtc = LegacyLastWriteUtc;
+            FileIdentity = $"{Info.VolumeSerialNumber:X16}-{FileIndex:X16}";
+            return true;
+        }
+
+        private enum IdentityApiOutcome
+        {
+            Success,
+            Unsupported,
+            Unexpected,
+        }
+
+        // Test seam for native identity failures: when the environment
+        // variable OPEN_GATE_IDENTITY_TEST_FAILURES is set (for example
+        // "fileid=5;basic=50"), the named extended call is skipped and
+        // reported as failing with the given Win32 error code. An entry
+        // named after a verification phase ("presnapshot", "postsnapshot"
+        // or "postscan", e.g. "postscan=5") fails the fileid extended
+        // call only when identity is retrieved at that phase, so earlier
+        // phases succeed normally. The seam can only inject failures —
+        // never successes or fabricated identities — and exists only in
+        // Debug builds: Release builds ignore the variable entirely so
+        // production deployments can never accidentally enter
+        // failure-injection mode.
+        private static bool TrySimulateIdentityFailure(
+            string Operation,
+            string Phase,
+            out int Win32Error
+        )
+        {
+            Win32Error = 0;
+#if DEBUG
+            string? Spec = Environment.GetEnvironmentVariable(
+                "OPEN_GATE_IDENTITY_TEST_FAILURES"
+            );
+            if (string.IsNullOrWhiteSpace(Spec))
+            {
+                return false;
+            }
+            foreach (string Entry in Spec.Split(';'))
+            {
+                string[] Parts = Entry.Split('=', 2);
+                if (Parts.Length != 2 || !int.TryParse(Parts[1].Trim(), out int Code))
+                {
+                    continue;
+                }
+                string EntryName = Parts[0].Trim();
+                bool OperationMatches = string.Equals(
+                    EntryName,
+                    Operation,
+                    StringComparison.OrdinalIgnoreCase
+                );
+                bool PhaseMatches =
+                    string.Equals(Operation, "fileid", StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(EntryName, Phase, StringComparison.OrdinalIgnoreCase);
+                if (OperationMatches || PhaseMatches)
+                {
+                    Win32Error = Code;
+                    return true;
+                }
+            }
+            return false;
+#else
+            return false;
+#endif
+        }
+
+        private static IdentityApiOutcome ClassifyIdentityApiError(int Win32Error)
+        {
+            // Only ERROR_INVALID_FUNCTION (1) and ERROR_NOT_SUPPORTED
+            // (50) classify as unsupported-filesystem conditions.
+            // Everything else — access denied (5), invalid handle (6),
+            // invalid parameter (87), insufficient buffer (122),
+            // network/transient device errors, and any unclassified
+            // code — is Unexpected and must fail closed.
+            return Win32Error is 1 or 50
+                ? IdentityApiOutcome.Unsupported
+                : IdentityApiOutcome.Unexpected;
+        }
+
+        // Largest FILETIME (100-ns ticks since 1601-01-01) that
+        // DateTime.FromFileTimeUtc can represent:
+        // DateTime.MaxValue.Ticks (3155378975999999999) minus the
+        // 0001→1601 tick offset (504911232000000000). Zero is a valid
+        // value (the FILETIME epoch), never an absence marker here;
+        // out-of-range native values fail closed instead of throwing
+        // ArgumentOutOfRangeException through metadata paths.
+        private const long MaxFileTimeTicks = 2650467743999999999L;
+
+        private static bool TryFromFileTime(long FileTimeTicks, out DateTime Value)
+        {
+            if (FileTimeTicks < 0 || FileTimeTicks > MaxFileTimeTicks)
+            {
+                Value = default;
+                return false;
+            }
+            Value = DateTime.FromFileTimeUtc(FileTimeTicks);
+            return true;
+        }
+
         internal static bool TryGetHandleMetadata(
+            string Phase,
             FileStream Stream,
             out long SizeBytes,
-            out DateTime CreationUtc,
-            out DateTime LastWriteUtc,
-            out DateTime LastAccessUtc,
-            out bool IsReadOnly
+            out DateTime? CreationUtc,
+            out DateTime? LastWriteUtc,
+            out DateTime? LastAccessUtc,
+            out bool? IsReadOnly,
+            out int MetadataNativeError,
+            out string? MetadataFailureDetail
         )
         {
             SizeBytes = 0;
-            CreationUtc = default;
-            LastWriteUtc = default;
-            LastAccessUtc = default;
-            IsReadOnly = false;
-            if (
-                !GetFileInformationByHandle(
+            CreationUtc = null;
+            LastWriteUtc = null;
+            LastAccessUtc = null;
+            IsReadOnly = null;
+            MetadataNativeError = 0;
+            MetadataFailureDetail = null;
+            bool SimulatedApiFailure = TrySimulateHandleMetadataFailure(
+                Phase,
+                out string SimulatedStreamFailureKind,
+                out int SimulatedWin32Error,
+                out int SimulatedStreamWin32Error
+            );
+            ByHandleFileInformation Info = default;
+            int ApiError = 0;
+            bool ApiSucceeded;
+            if (SimulatedApiFailure)
+            {
+                ApiSucceeded = false;
+                ApiError = SimulatedWin32Error;
+            }
+            else
+            {
+                ApiSucceeded = GetFileInformationByHandle(
                     Stream.SafeFileHandle.DangerousGetHandle(),
-                    out ByHandleFileInformation Info
+                    out Info
+                );
+                if (!ApiSucceeded)
+                {
+                    ApiError = Marshal.GetLastWin32Error();
+                }
+            }
+            if (!ApiSucceeded)
+            {
+                // Native handle metadata is unavailable: fall back to
+                // the opened stream's own length, which still describes
+                // the same file object the content is read from. Path-
+                // based size is never substituted (callers own that
+                // decision and refuse when this returns false).
+                // Timestamps and read-only state stay null (unknown).
+                // The native cause is preserved for the caller's error
+                // classification instead of being discarded.
+                // Diagnostic precedence (documented): MetadataNativeError
+                // carries the API (GetFileInformationByHandle) Win32 code
+                // when one exists, otherwise the stream-length failure's
+                // Win32 code. It is a single-code compatibility field and
+                // does not by itself represent both causes; the detail
+                // string always names both operations with their own
+                // codes/types when both failed, so neither cause is lost.
+                MetadataNativeError = ApiError;
+                MetadataFailureDetail =
+                    ApiError != 0
+                        ? $"GetFileInformationByHandle failed with Win32 error {ApiError}"
+                        : "GetFileInformationByHandle failed";
+                if (
+                    TryGetStreamLength(
+                        Stream,
+                        SimulatedStreamFailureKind,
+                        SimulatedStreamWin32Error,
+                        out long StreamLength,
+                        out string StreamFailureKind,
+                        out int StreamNativeError
+                    )
                 )
+                {
+                    SizeBytes = StreamLength;
+                    return true;
+                }
+                if (StreamFailureKind.Length > 0)
+                {
+                    string StreamDetail =
+                        $"Stream.Length failed with {StreamFailureKind}";
+                    if (StreamNativeError != 0)
+                    {
+                        StreamDetail += $" (Win32 error {StreamNativeError})";
+                    }
+                    MetadataFailureDetail += $"; {StreamDetail}";
+                }
+                if (MetadataNativeError == 0)
+                {
+                    MetadataNativeError = StreamNativeError;
+                }
+                SizeBytes = 0;
+                return false;
+            }
+            // Size is valid whenever the handle information was read,
+            // independent of timestamp enrichment: each timestamp is
+            // converted separately and left null when its native value
+            // is out of range, instead of discarding the handle size
+            // and forcing callers to fall back to path-based metadata.
+            SizeBytes = ((long)Info.FileSizeHigh << 32) | Info.FileSizeLow;
+            if (
+                TryFromFileTime(
+                    MaybeOverrideFileTimeTicks("creation", Info.CreationTime),
+                    out DateTime CreationTimeUtc
+                )
+            )
+            {
+                CreationUtc = CreationTimeUtc;
+            }
+            if (
+                TryFromFileTime(
+                    MaybeOverrideFileTimeTicks("lastwrite", Info.LastWriteTime),
+                    out DateTime LastWriteTimeUtc
+                )
+            )
+            {
+                LastWriteUtc = LastWriteTimeUtc;
+            }
+            if (
+                TryFromFileTime(
+                    MaybeOverrideFileTimeTicks("lastaccess", Info.LastAccessTime),
+                    out DateTime LastAccessTimeUtc
+                )
+            )
+            {
+                LastAccessUtc = LastAccessTimeUtc;
+            }
+            IsReadOnly = (Info.FileAttributes & 0x00000001) != 0;
+            return true;
+        }
+
+        // Handle-based stream length retrieval. In Debug builds the
+        // simulated failure kind (from the handle-metadata test seam)
+        // throws the corresponding exception so the real handling path
+        // is exercised; failures report the exception type name and,
+        // for IOException, its native error code.
+        private static bool TryGetStreamLength(
+            FileStream Stream,
+            string SimulatedFailureKind,
+            int SimulatedStreamWin32Error,
+            out long Length,
+            out string FailureKind,
+            out int NativeError
+        )
+        {
+            Length = 0;
+            FailureKind = string.Empty;
+            NativeError = 0;
+            _ = SimulatedFailureKind;
+            _ = SimulatedStreamWin32Error;
+            try
+            {
+#if DEBUG
+                switch (SimulatedFailureKind)
+                {
+                    case "IOException":
+                        if (SimulatedStreamWin32Error > 0)
+                        {
+                            throw new IOException(
+                                "Simulated stream length failure.",
+                                unchecked(
+                                    (int)(0x80070000u | (uint)SimulatedStreamWin32Error)
+                                )
+                            );
+                        }
+                        throw new IOException("Simulated stream length failure.");
+                    case "NotSupportedException":
+                        throw new NotSupportedException(
+                            "Simulated stream length failure."
+                        );
+                    case "ObjectDisposedException":
+                        throw new ObjectDisposedException(
+                            nameof(Stream),
+                            "Simulated stream length failure."
+                        );
+                    case "InvalidOperationException":
+                        throw new InvalidOperationException(
+                            "Simulated stream length failure."
+                        );
+                }
+#endif
+                Length = Stream.Length;
+                return true;
+            }
+            catch (Exception Ex)
+                when (Ex
+                    is IOException
+                        or InvalidOperationException
+                        or NotSupportedException
+                        or ObjectDisposedException)
+            {
+                FailureKind = Ex.GetType().Name;
+                NativeError =
+                    Ex is IOException IoException
+                    && (IoException.HResult & -65536) == unchecked((int)0x80070000)
+                        ? IoException.HResult & 0xFFFF
+                        : 0;
+                Length = 0;
+                return false;
+            }
+        }
+
+        // Debug-only handle-metadata failure seam: when the environment
+        // variable OPEN_GATE_HANDLE_METADATA_TEST_FAILURES is set, the
+        // named failure is injected (failures only, never fabricated
+        // metadata): "api" simulates GetFileInformationByHandle
+        // failing; "both" additionally simulates stream-length
+        // retrieval failing; "streamio", "streamnotsupported" and
+        // "streamdisposed" simulate stream-length retrieval throwing
+        // IOException, NotSupportedException or ObjectDisposedException.
+        // Any mode may carry a simulated Win32 error code after '=',
+        // e.g. "both=5". The dual modes configure the two sources
+        // independently: "dual=87:5" fails the API with Win32 error 87
+        // and stream-length retrieval with an IOException carrying
+        // Win32 error 5 (stream code 0 throws a plain IOException with
+        // no Win32 facility); "dualns=87" and "dualdisp=87" pair the API
+        // code with NotSupportedException / ObjectDisposedException.
+        // A mode named after a verification phase ("initial",
+        // "presnapshot", "postsnapshot" or "postscan", e.g.
+        // "postscan=5"), or a "<phase>:" prefix before any mode (e.g.
+        // "postscan:dual=87:5"), injects the failure only when handle
+        // metadata is retrieved at that phase, so earlier phases succeed
+        // normally and the targeted verification branch is exercised.
+        // Release builds ignore the variable entirely.
+        private static bool TrySimulateHandleMetadataFailure(
+            string Phase,
+            out string SimulatedStreamFailureKind,
+            out int SimulatedWin32Error,
+            out int SimulatedStreamWin32Error
+        )
+        {
+            SimulatedStreamFailureKind = string.Empty;
+            SimulatedWin32Error = 0;
+            SimulatedStreamWin32Error = 0;
+#if DEBUG
+            string? Spec = Environment.GetEnvironmentVariable(
+                "OPEN_GATE_HANDLE_METADATA_TEST_FAILURES"
+            );
+            if (string.IsNullOrWhiteSpace(Spec))
+            {
+                return false;
+            }
+            string ModeText = Spec.Trim();
+            string? RequiredPhase = null;
+            int ColonIndex = ModeText.IndexOf(':');
+            if (ColonIndex > 0)
+            {
+                string Prefix = ModeText[..ColonIndex].Trim();
+                if (
+                    string.Equals(Prefix, "initial", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(
+                        Prefix,
+                        "presnapshot",
+                        StringComparison.OrdinalIgnoreCase
+                    )
+                    || string.Equals(
+                        Prefix,
+                        "postsnapshot",
+                        StringComparison.OrdinalIgnoreCase
+                    )
+                    || string.Equals(Prefix, "postscan", StringComparison.OrdinalIgnoreCase)
+                )
+                {
+                    RequiredPhase = Prefix;
+                    ModeText = ModeText[(ColonIndex + 1)..].Trim();
+                }
+            }
+            if (
+                RequiredPhase != null
+                && !string.Equals(RequiredPhase, Phase, StringComparison.OrdinalIgnoreCase)
             )
             {
                 return false;
             }
-            SizeBytes = ((long)Info.FileSizeHigh << 32) | Info.FileSizeLow;
-            CreationUtc = DateTime.FromFileTimeUtc(Info.CreationTime);
-            LastAccessUtc = DateTime.FromFileTimeUtc(Info.LastAccessTime);
-            LastWriteUtc = DateTime.FromFileTimeUtc(Info.LastWriteTime);
-            IsReadOnly = (Info.FileAttributes & 0x00000001) != 0;
-            return true;
+            string Mode = ModeText;
+            int StreamCode = 0;
+            bool HasStreamCode = false;
+            int EqualsIndex = Mode.IndexOf('=');
+            if (EqualsIndex >= 0)
+            {
+                string CodeText = Mode[(EqualsIndex + 1)..].Trim();
+                Mode = Mode[..EqualsIndex].Trim();
+                string[] CodeParts = CodeText.Split(':', 2);
+                if (int.TryParse(CodeParts[0].Trim(), out int ParsedCode))
+                {
+                    SimulatedWin32Error = ParsedCode;
+                }
+                if (
+                    CodeParts.Length == 2
+                    && int.TryParse(CodeParts[1].Trim(), out int ParsedStreamCode)
+                )
+                {
+                    StreamCode = ParsedStreamCode;
+                    HasStreamCode = true;
+                }
+            }
+            bool Simulated = true;
+            switch (Mode.ToLowerInvariant())
+            {
+                case "api":
+                    break;
+                case "both":
+                    SimulatedStreamFailureKind = "InvalidOperationException";
+                    break;
+                case "streamio":
+                    SimulatedStreamFailureKind = "IOException";
+                    SimulatedStreamWin32Error = HasStreamCode
+                        ? StreamCode
+                        : (SimulatedWin32Error > 0 ? SimulatedWin32Error : 5);
+                    break;
+                case "streamnotsupported":
+                    SimulatedStreamFailureKind = "NotSupportedException";
+                    break;
+                case "streamdisposed":
+                    SimulatedStreamFailureKind = "ObjectDisposedException";
+                    break;
+                case "dual":
+                    SimulatedStreamFailureKind = "IOException";
+                    SimulatedStreamWin32Error = HasStreamCode ? StreamCode : 5;
+                    break;
+                case "dualns":
+                    SimulatedStreamFailureKind = "NotSupportedException";
+                    break;
+                case "dualdisp":
+                    SimulatedStreamFailureKind = "ObjectDisposedException";
+                    break;
+                case "initial":
+                case "presnapshot":
+                case "postsnapshot":
+                case "postscan":
+                    if (
+                        !string.Equals(
+                            Mode,
+                            Phase,
+                            StringComparison.OrdinalIgnoreCase
+                        )
+                    )
+                    {
+                        Simulated = false;
+                        SimulatedStreamFailureKind = string.Empty;
+                        SimulatedWin32Error = 0;
+                        SimulatedStreamWin32Error = 0;
+                    }
+                    else
+                    {
+                        SimulatedStreamFailureKind = "InvalidOperationException";
+                    }
+                    break;
+                default:
+                    Simulated = false;
+                    SimulatedStreamFailureKind = string.Empty;
+                    SimulatedWin32Error = 0;
+                    SimulatedStreamWin32Error = 0;
+                    break;
+            }
+            return Simulated;
+#else
+            return false;
+#endif
+        }
+
+        // Debug-only FILETIME test seam: OPEN_GATE_FILETIME_TEST_TICKS
+        // (for example "lastwrite=-1;creation=0") replaces the raw
+        // native tick value for the named field before range
+        // validation, so boundary values the filesystem refuses to
+        // store can be exercised deterministically. Release builds
+        // ignore the variable entirely.
+        private static long MaybeOverrideFileTimeTicks(string Field, long RawTicks)
+        {
+#if DEBUG
+            string? Spec = Environment.GetEnvironmentVariable(
+                "OPEN_GATE_FILETIME_TEST_TICKS"
+            );
+            if (!string.IsNullOrWhiteSpace(Spec))
+            {
+                foreach (string Entry in Spec.Split(';'))
+                {
+                    string[] Parts = Entry.Split('=', 2);
+                    if (
+                        Parts.Length == 2
+                        && string.Equals(
+                            Parts[0].Trim(),
+                            Field,
+                            StringComparison.OrdinalIgnoreCase
+                        )
+                        && long.TryParse(Parts[1].Trim(), out long OverrideTicks)
+                    )
+                    {
+                        return OverrideTicks;
+                    }
+                }
+            }
+            return RawTicks;
+#else
+            return RawTicks;
+#endif
         }
 
         private static string ToExtendedPath(string FullPath)
@@ -361,6 +991,19 @@ namespace OpenGate.Server.Security
         private static partial bool GetFileInformationByHandle(
             nint FileHandle,
             out ByHandleFileInformation FileInformation
+        );
+
+        // FILE_INFO_BY_HANDLE_CLASS.FileIdInfo (18, FileIdInfoClass):
+        // returns an ULONGLONG volume serial followed by the 16-byte
+        // FILE_ID_128. Callers must pass the named FileIdInfoClass
+        // constant (18), never a raw literal. FileBasicInfo is class 0.
+        [LibraryImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static partial bool GetFileInformationByHandleEx(
+            nint FileHandle,
+            int FileInfoClass,
+            byte[] FileInformation,
+            uint BufferSize
         );
 
         [LibraryImport("kernel32.dll", SetLastError = true)]
