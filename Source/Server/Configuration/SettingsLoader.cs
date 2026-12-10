@@ -2345,12 +2345,13 @@ namespace OpenGate.Server.Configuration
             if (
                 Settings.Limits == null
                 || Settings.ReadFile == null
+                || Settings.EditFile == null
                 || Settings.Tools == null
                 || Settings.Auth == null
             )
             {
                 throw new JsonException(
-                    "Configuration sections Limits, ReadFile and Tools must be objects, not null."
+                    "Configuration sections Limits, ReadFile, EditFile and Tools must be objects, not null."
                 );
             }
             if (Settings.Port < 1 || Settings.Port > 65535)
@@ -2548,6 +2549,24 @@ namespace OpenGate.Server.Configuration
                     FollowLinks = false,
                 },
                 Tools = new ToolSettings { ReadFile = false },
+                EditFile = new EditFilePermissionSettings
+                {
+                    AllowReplaceFile = false,
+                    AllowReplaceText = false,
+                    AllowInsertText = false,
+                    AllowAppendPrepend = false,
+                    AllowDeleteText = false,
+                    AllowLineEdits = false,
+                    AllowRangeEdits = false,
+                    AllowRegexEdits = false,
+                    AllowPatchEdits = false,
+                    AllowMultiOperation = false,
+                    AllowByteEdits = false,
+                    AllowNetworkPaths = false,
+                    BlockSensitiveFiles = true,
+                    AllowHiddenOrSystemFiles = false,
+                    FollowLinks = false,
+                },
             };
         }
 

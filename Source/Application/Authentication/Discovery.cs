@@ -82,7 +82,7 @@ namespace OpenGate.Authentication
             {
                 ["resource"] = GetPublicBaseUrl(Context) + McpPath,
                 ["authorization_servers"] = new[] { GetPublicBaseUrl(Context) },
-                ["scopes_supported"] = new[] { ReadScope },
+                ["scopes_supported"] = new[] { ReadScope, WriteScope },
                 ["bearer_methods_supported"] = new[] { "header" },
             };
         }
@@ -102,7 +102,7 @@ namespace OpenGate.Authentication
                     "authorization_code",
                     "refresh_token",
                 },
-                ["scopes_supported"] = new[] { ReadScope, OpenIDScope },
+                ["scopes_supported"] = new[] { ReadScope, WriteScope, OpenIDScope },
                 ["code_challenge_methods_supported"] = new[] { "S256" },
                 ["token_endpoint_auth_methods_supported"] = new[]
                 {
@@ -136,7 +136,7 @@ namespace OpenGate.Authentication
                     "authorization_code",
                     "refresh_token",
                 },
-                ["scopes_supported"] = new[] { OpenIDScope, ReadScope },
+                ["scopes_supported"] = new[] { OpenIDScope, ReadScope, WriteScope },
                 ["subject_types_supported"] = new[] { "public" },
                 ["id_token_signing_alg_values_supported"] = new[] { "RS256" },
                 ["claims_supported"] = ClaimsSupported,

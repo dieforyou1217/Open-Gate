@@ -91,6 +91,14 @@ namespace OpenGate.Authentication
 
         internal const string ReadScope = "mcp:read";
 
+        // Write access is a separate scope: tokens granted only
+        // mcp:read can read but never invoke Edit-File remotely.
+        internal const string WriteScope = "mcp:write";
+
+        internal const string GrantedScopeItemKey = "OpenGateGrantedScope";
+
+        internal const string TrustedLoopbackItemKey = "OpenGateTrustedLoopback";
+
         internal const string OpenIDScope = "openid";
 
         // Stable subject identifier returned by userinfo and id_tokens:

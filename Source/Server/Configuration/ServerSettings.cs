@@ -10,6 +10,8 @@ namespace OpenGate.Server.Configuration
 
         public ReadFilePermissionSettings ReadFile { get; set; } = new();
 
+        public EditFilePermissionSettings EditFile { get; set; } = new();
+
         public ToolSettings Tools { get; set; } = new();
 
         public AuthSettings Auth { get; set; } = new();
