@@ -544,9 +544,9 @@ namespace OpenGate.Tools.EditFile
                 }
                 else
                 {
-                    PreviewText =
-                        $"Binary edit: {FileSizeBefore} -> {ProposedBytes.Length} bytes at byte {AffectedStartByte ?? 0}."
-                        + (PreviewLimit < 200 ? " (preview truncated)" : string.Empty);
+                    string BinaryNote =
+                        $"Binary edit: {FileSizeBefore} -> {ProposedBytes.Length} bytes at byte {AffectedStartByte ?? 0}.";
+                    PreviewText = BoundPreview(BinaryNote, PreviewLimit);
                 }
             }
 
@@ -700,6 +700,12 @@ namespace OpenGate.Tools.EditFile
                     // file after its fingerprint was verified. Raw
                     // bypassing writers remain a same-user residual,
                     // caught by post-write hash verification.
+                    // Commit-state transition: from here until the final
+                    // target hash verifies, every failure preserves the
+                    // temp and backup artifacts (the backup is the last
+                    // known-good original and must survive even a
+                    // post-write verification failure).
+                    PreserveArtifacts = true;
                     bool Replaced;
                     int ReplaceError;
                     bool RecoveredAsCommitted = false;
@@ -787,6 +793,34 @@ namespace OpenGate.Tools.EditFile
                         }
                     }
                     _ = RecoveredAsCommitted;
+#if DEBUG
+                    // Deterministic post-replacement failure injection
+                    // for recovery regression tests (failures only).
+                    string? PostVerifySpec = Environment.GetEnvironmentVariable(
+                        "OPEN_GATE_EDIT_TEST_FAILURES"
+                    )?.Trim();
+                    if (string.Equals(PostVerifySpec, "postverify-mismatch", StringComparison.Ordinal))
+                    {
+                        using FileStream Corrupt = new(
+                            Text2,
+                            FileMode.Append,
+                            FileAccess.Write,
+                            FileShare.None
+                        );
+                        Corrupt.WriteByte(0xFF);
+                        Corrupt.Flush(flushToDisk: true);
+                    }
+                    else if (
+                        string.Equals(
+                            PostVerifySpec,
+                            "postverify-inaccessible",
+                            StringComparison.Ordinal
+                        )
+                    )
+                    {
+                        File.Delete(Text2);
+                    }
+#endif
                 }
                 else
                 {
@@ -809,34 +843,55 @@ namespace OpenGate.Tools.EditFile
                         );
                     }
                 }
-                // Post-write verification from disk.
+                // Post-write verification from disk. Until the final
+                // hash verifies, the transaction is unverified and the
+                // backup (last known-good original) must survive every
+                // failure path below.
                 string FinalHash;
                 DateTime? CreatedUtc = null;
                 DateTime? LastWriteUtc = null;
                 DateTime? LastAccessUtc = null;
                 bool? FinalIsReadOnly = null;
-                using (FileStream FinalStream = PathGuard.OpenReadStream(Text2, Permissions.FollowLinks))
+                try
                 {
-                    FinalHash = Convert.ToHexStringLower(SHA256.HashData(FinalStream));
-                    if (
-                        PolicyGuard.TryGetHandleMetadata(
-                            "initial",
-                            FinalStream,
-                            out _,
-                            out DateTime? Created,
-                            out DateTime? Written,
-                            out DateTime? Accessed,
-                            out bool? IsReadOnly,
-                            out _,
-                            out _
-                        )
-                    )
+                    using (FileStream FinalStream = PathGuard.OpenReadStream(Text2, Permissions.FollowLinks))
                     {
-                        CreatedUtc = Created;
-                        LastWriteUtc = Written;
-                        LastAccessUtc = Accessed;
-                        FinalIsReadOnly = IsReadOnly;
+                        FinalHash = Convert.ToHexStringLower(SHA256.HashData(FinalStream));
+                        if (
+                            PolicyGuard.TryGetHandleMetadata(
+                                "initial",
+                                FinalStream,
+                                out _,
+                                out DateTime? Created,
+                                out DateTime? Written,
+                                out DateTime? Accessed,
+                                out bool? IsReadOnly,
+                                out _,
+                                out _
+                            )
+                        )
+                        {
+                            CreatedUtc = Created;
+                            LastWriteUtc = Written;
+                            LastAccessUtc = Accessed;
+                            FinalIsReadOnly = IsReadOnly;
+                        }
                     }
+                }
+                catch (Exception Ex)
+                    when (Ex is IOException or UnauthorizedAccessException)
+                {
+                    throw new EditException(
+                        "NativeOperationFailed",
+                        "The edit was committed but post-write verification could not read the final file ("
+                            + Ex.Message
+                            + ")."
+                            + (
+                                FileExists
+                                    ? $" The original backup is preserved at {BackupPath}; inspect and recover manually if needed."
+                                    : string.Empty
+                            )
+                    );
                 }
                 string PostCommitWarning;
                 if (!string.Equals(FinalHash, SHA256After, StringComparison.Ordinal))
@@ -847,9 +902,17 @@ namespace OpenGate.Tools.EditFile
                             + SHA256After
                             + ", found "
                             + FinalHash
-                            + "). The file may have been changed concurrently during commit; inspect it before retrying."
+                            + "). The file may have been changed concurrently during commit."
+                            + (
+                                FileExists
+                                    ? $" The original backup is preserved at {BackupPath}; restore it manually if needed."
+                                    : string.Empty
+                            )
                     );
                 }
+                // Final target verified: the transaction is committed
+                // and backup/temp cleanup may proceed.
+                PreserveArtifacts = false;
                 List<string> CommitWarnings = [];
                 bool MetadataPreserved = FileExists;
                 if (FileExists)
@@ -2832,6 +2895,29 @@ namespace OpenGate.Tools.EditFile
             return TargetNewline == "\n"
                 ? Normalized
                 : Normalized.Replace("\n", TargetNewline);
+        }
+
+        private static string BoundPreview(string Text, int MaxChars)
+        {
+            if (Text.Length <= MaxChars)
+            {
+                return Text;
+            }
+            const string TruncatedSuffix = "\n... (preview truncated)";
+            if (MaxChars <= TruncatedSuffix.Length)
+            {
+                return Text[..MaxChars];
+            }
+            int EffectiveLimit = MaxChars - TruncatedSuffix.Length;
+            int Cut = Text.LastIndexOf(
+                '\n',
+                Math.Min(EffectiveLimit, Text.Length - 1)
+            );
+            if (Cut < 0)
+            {
+                Cut = EffectiveLimit;
+            }
+            return Text[..Cut] + TruncatedSuffix;
         }
 
         private static string BuildUnifiedDiff(string BeforeText, string AfterText, int MaxChars)
