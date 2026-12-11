@@ -1751,15 +1751,42 @@ namespace OpenGate.Tools.ReadFile
             }
             Num = ReadTotal;
             _ = StreamObject.Seek(Position, SeekOrigin.Begin);
-            return Num >= 4 && Array[0] == byte.MaxValue && Array[1] == 254 && Array[2] == 0 && Array[3] == 0
-                ? "UTF32LE"
-                : Num >= 4 && Array[0] == 0 && Array[1] == 0 && Array[2] == 254 && Array[3] == byte.MaxValue
-                ? "UTF32BE"
-                : Num >= 3 && Array[0] == 239 && Array[1] == 187 && Array[2] == 191
-                ? "UTF8"
-                : Num >= 2 && Array[0] == byte.MaxValue && Array[1] == 254
-                ? "UTF16LE"
-                : Num >= 2 && Array[0] == 254 && Array[1] == byte.MaxValue ? "UTF16BE" : "UTF8";
+            string? BomName =
+                Num >= 4 && Array[0] == byte.MaxValue && Array[1] == 254 && Array[2] == 0 && Array[3] == 0
+                    ? "UTF32LE"
+                    : Num >= 4 && Array[0] == 0 && Array[1] == 0 && Array[2] == 254 && Array[3] == byte.MaxValue
+                    ? "UTF32BE"
+                    : Num >= 3 && Array[0] == 239 && Array[1] == 187 && Array[2] == 191
+                    ? "UTF8"
+                    : Num >= 2 && Array[0] == byte.MaxValue && Array[1] == 254
+                    ? "UTF16LE"
+                    : Num >= 2 && Array[0] == 254 && Array[1] == byte.MaxValue
+                    ? "UTF16BE"
+                    : null;
+            if (BomName != null)
+            {
+                return BomName;
+            }
+            // No BOM: fall back to the shared conservative BOM-less
+            // pattern check over a leading sample before defaulting UTF-8.
+            _ = StreamObject.Seek(0L, SeekOrigin.Begin);
+            byte[] Sample = new byte[1024];
+            int SampleTotal = 0;
+            for (; SampleTotal < Sample.Length;)
+            {
+                int ReadNow = StreamObject.Read(
+                    Sample,
+                    SampleTotal,
+                    Sample.Length - SampleTotal
+                );
+                if (ReadNow == 0)
+                {
+                    break;
+                }
+                SampleTotal += ReadNow;
+            }
+            _ = StreamObject.Seek(Position, SeekOrigin.Begin);
+            return PolicyGuard.DetectBomlessEncoding(Sample.AsSpan(0, SampleTotal)) ?? "UTF8";
         }
 
         private static Encoding ResolveEncoding(
