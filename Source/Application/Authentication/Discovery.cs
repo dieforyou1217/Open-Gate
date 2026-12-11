@@ -14,6 +14,7 @@ namespace OpenGate.Authentication
         // `Host: localhost` through the Funnel otherwise inherited
         // same-machine loopback trust with no credential at all.
         // Direct local clients send none of these headers.
+
         internal static bool HasForwardingHeaders(HttpContext Context)
         {
             return Context.Request.Headers.ContainsKey("X-Forwarded-For")
@@ -31,6 +32,7 @@ namespace OpenGate.Authentication
         // one; a local reverse proxy that adds forwarding headers
         // therefore (deliberately) loses unauthenticated trust and
         // must present a bearer token like any remote caller.
+
         internal static bool IsTrustedLoopbackRequest(HttpContext Context, string HostName)
         {
             return (HostName is "localhost" or "127.0.0.1" or "::1")
@@ -39,7 +41,7 @@ namespace OpenGate.Authentication
                 && !HasForwardingHeaders(Context);
         }
 
-        private static string GetPublicBaseUrl(HttpContext Context)
+        private static string GetPublicBaseURL(HttpContext Context)
         {
             string Host = Context.Request.Host.Value ?? string.Empty;
             string HostName = Context.Request.Host.Host.Trim('[', ']');
@@ -55,6 +57,7 @@ namespace OpenGate.Authentication
             // host additionally restricts accepted hosts via the
             // AllowedHosts setting in Main.cs; this is the second line
             // of defense if a request still reaches a handler.)
+
             if (IsTrustedLoopbackRequest(Context, HostName))
             {
                 return Context.Request.Scheme + "://" + Host;
@@ -80,8 +83,8 @@ namespace OpenGate.Authentication
         {
             return new Dictionary<string, object?>
             {
-                ["resource"] = GetPublicBaseUrl(Context) + McpPath,
-                ["authorization_servers"] = new[] { GetPublicBaseUrl(Context) },
+                ["resource"] = GetPublicBaseURL(Context) + McpPath,
+                ["authorization_servers"] = new[] { GetPublicBaseURL(Context) },
                 ["scopes_supported"] = new[] { ReadScope, WriteScope },
                 ["bearer_methods_supported"] = new[] { "header" },
             };
@@ -89,13 +92,13 @@ namespace OpenGate.Authentication
 
         private static Dictionary<string, object?> AuthorizationServerMetadata(HttpContext Context)
         {
-            string BaseUrl = GetPublicBaseUrl(Context);
+            string BaseURL = GetPublicBaseURL(Context);
             return new Dictionary<string, object?>
             {
-                ["issuer"] = BaseUrl,
-                ["authorization_endpoint"] = BaseUrl + "/oauth/authorize",
-                ["token_endpoint"] = BaseUrl + "/oauth/token",
-                ["registration_endpoint"] = BaseUrl + "/oauth/register",
+                ["issuer"] = BaseURL,
+                ["authorization_endpoint"] = BaseURL + "/oauth/authorize",
+                ["token_endpoint"] = BaseURL + "/oauth/token",
+                ["registration_endpoint"] = BaseURL + "/oauth/register",
                 ["response_types_supported"] = new[] { "code" },
                 ["grant_types_supported"] = new[]
                 {
@@ -117,7 +120,7 @@ namespace OpenGate.Authentication
 
         private static Dictionary<string, object?> OpenIDConfigurationMetadata(HttpContext Context)
         {
-            string BaseUrl = GetPublicBaseUrl(Context);
+            string BaseURL = GetPublicBaseURL(Context);
             List<string> ClaimsSupported = ["sub"];
             if (ResolveOwnerEmail() != null)
             {
@@ -126,12 +129,12 @@ namespace OpenGate.Authentication
             }
             return new Dictionary<string, object?>
             {
-                ["issuer"] = BaseUrl,
-                ["authorization_endpoint"] = BaseUrl + "/oauth/authorize",
-                ["token_endpoint"] = BaseUrl + "/oauth/token",
-                ["registration_endpoint"] = BaseUrl + "/oauth/register",
-                ["userinfo_endpoint"] = BaseUrl + "/oauth/userinfo",
-                ["jwks_uri"] = BaseUrl + "/.well-known/jwks.json",
+                ["issuer"] = BaseURL,
+                ["authorization_endpoint"] = BaseURL + "/oauth/authorize",
+                ["token_endpoint"] = BaseURL + "/oauth/token",
+                ["registration_endpoint"] = BaseURL + "/oauth/register",
+                ["userinfo_endpoint"] = BaseURL + "/oauth/userinfo",
+                ["jwks_uri"] = BaseURL + "/.well-known/jwks.json",
                 ["response_types_supported"] = new[] { "code" },
                 ["grant_types_supported"] = new[]
                 {
@@ -171,8 +174,8 @@ namespace OpenGate.Authentication
                         ["use"] = "sig",
                         ["alg"] = "RS256",
                         ["kid"] = PublicKey.Value.Kid,
-                        ["n"] = Base64UrlEncode(PublicKey.Value.Modulus),
-                        ["e"] = Base64UrlEncode(PublicKey.Value.Exponent),
+                        ["n"] = Base64URLEncode(PublicKey.Value.Modulus),
+                        ["e"] = Base64URLEncode(PublicKey.Value.Exponent),
                     },
                 },
             };
@@ -196,6 +199,7 @@ namespace OpenGate.Authentication
             // enables OIDC it follows this document to the userinfo and
             // JWKS endpoints and expects signed id_tokens (RS256) from
             // the token endpoint when the openid scope is granted.
+
             App.MapGet(
                 "/.well-known/openid-configuration",
                 (HttpContext Context) => Results.Json(OpenIDConfigurationMetadata(Context))
@@ -234,6 +238,7 @@ namespace OpenGate.Authentication
                         // The email/subject claims belong to the openid
                         // scope: a token granted only mcp:read must not
                         // be able to read the owner's identity claims.
+
                         return Results.Json(
                             new Dictionary<string, object?>
                             {

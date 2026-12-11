@@ -16,6 +16,7 @@ namespace OpenGate.Authentication
         // base64url alphabet. Values outside these shapes can never be
         // produced by a compliant client, so they are refused before
         // any hashing or comparison.
+
         private static bool IsValidCodeVerifier(string Verifier)
         {
             return Verifier.Length is >= 43 and <= 128
@@ -41,6 +42,7 @@ namespace OpenGate.Authentication
                 {
                     // Accept both form-encoded (spec) and JSON token
                     // requests; some MCP clients post JSON.
+
                     Dictionary<string, string> Values = new(StringComparer.Ordinal);
                     if (Context.Request.HasFormContentType)
                     {
@@ -153,6 +155,7 @@ namespace OpenGate.Authentication
                             // redemption attempt cannot destroy a valid
                             // code (and concurrent attempts cannot both
                             // succeed).
+
                             if (
                                 string.IsNullOrEmpty(Code)
                                 || !Service.Codes.TryGetValue(Code, out PendingCode? Pending)
@@ -178,10 +181,10 @@ namespace OpenGate.Authentication
                                     "Client does not match the authorization code."
                                 );
                             }
-                            string RedirectUri = Field("redirect_uri");
+                            string RedirectURI = Field("redirect_uri");
                             if (
-                                string.IsNullOrEmpty(RedirectUri)
-                                || RedirectUri != Pending.RedirectUri
+                                string.IsNullOrEmpty(RedirectURI)
+                                || RedirectURI != Pending.RedirectURI
                             )
                             {
                                 return InvalidGrant(
@@ -236,7 +239,7 @@ namespace OpenGate.Authentication
                                     out string CodeAuthDescription,
                                     ClientAssertion: Field("client_assertion"),
                                     ClientAssertionType: Field("client_assertion_type"),
-                                    AssertionAudience: GetPublicBaseUrl(Context)
+                                    AssertionAudience: GetPublicBaseURL(Context)
                                 )
                             )
                             {
@@ -245,6 +248,7 @@ namespace OpenGate.Authentication
                             // Consume the code only after durable token
                             // issuance has committed: a persistence failure
                             // returns 500 and leaves the code redeemable.
+
                             string GrantedScope =
                                 string.IsNullOrWhiteSpace(Pending.Scope)
                                     ? ReadScope
@@ -265,7 +269,7 @@ namespace OpenGate.Authentication
                             string? IDToken = ScopeIncludesOpenID(GrantedScope)
                                 ? CreateIDToken(
                                     Pending.ClientID,
-                                    GetPublicBaseUrl(Context),
+                                    GetPublicBaseURL(Context),
                                     string.IsNullOrWhiteSpace(Pending.Nonce) ? null : Pending.Nonce
                                 )
                                 : null;
@@ -286,6 +290,7 @@ namespace OpenGate.Authentication
                             // Dynamic registry: a previously approved
                             // client that is no longer the latest mirror
                             // still refreshes against its own record.
+
                             if (
                                 Loaded.IsUsable
                                 && !string.IsNullOrEmpty(PresentedClientID)
@@ -315,7 +320,7 @@ namespace OpenGate.Authentication
                                             ClientAssertionType: Field(
                                                 "client_assertion_type"
                                             ),
-                                            AssertionAudience: GetPublicBaseUrl(Context)
+                                            AssertionAudience: GetPublicBaseURL(Context)
                                         )
                                     )
                                     {
@@ -380,7 +385,7 @@ namespace OpenGate.Authentication
                                     string? RecordIDToken = ScopeIncludesOpenID(RecordScope)
                                         ? CreateIDToken(
                                             RecordTarget.ClientID!,
-                                            GetPublicBaseUrl(Context),
+                                            GetPublicBaseURL(Context),
                                             null
                                         )
                                         : null;
@@ -417,7 +422,7 @@ namespace OpenGate.Authentication
                                     out string RefreshAuthDescription,
                                     ClientAssertion: Field("client_assertion"),
                                     ClientAssertionType: Field("client_assertion_type"),
-                                    AssertionAudience: GetPublicBaseUrl(Context)
+                                    AssertionAudience: GetPublicBaseURL(Context)
                                 )
                             )
                             {
@@ -439,6 +444,7 @@ namespace OpenGate.Authentication
                             // issuance time with the same lifetime; a
                             // missing timestamp (legacy pair) is allowed
                             // exactly once and migrates on rotation.
+
                             bool RefreshExpired =
                                 Loaded.Settings!.Auth.AccessTokenIssuedAtUnixSeconds.HasValue
                                 && DateTimeOffset.UtcNow.ToUnixTimeSeconds()
@@ -490,7 +496,7 @@ namespace OpenGate.Authentication
                             string? IDToken = ScopeIncludesOpenID(GrantedScope)
                                 ? CreateIDToken(
                                     ExpectedClientID,
-                                    GetPublicBaseUrl(Context),
+                                    GetPublicBaseURL(Context),
                                     null
                                 )
                                 : null;

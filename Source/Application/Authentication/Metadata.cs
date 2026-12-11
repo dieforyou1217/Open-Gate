@@ -25,31 +25,26 @@ namespace OpenGate.Authentication
         // succeed end to end; secret-based methods fail closed in
         // AuthenticateClient because no secret can be known from a
         // public document.
+
         private sealed class Metadata
         {
             internal required string ClientID { get; init; }
-
-            internal required string[] RedirectUris { get; init; }
-
+            internal required string[] RedirectURIs { get; init; }
             internal required string[] GrantTypes { get; init; }
-
             internal required string AuthMethod { get; init; }
-
             internal string? Scope { get; init; }
-
-            internal string? JwksUri { get; init; }
-
-            internal string? JwksJson { get; init; }
+            internal string? JwksURI { get; init; }
+            internal string? JwksJSON { get; init; }
         }
 
         private static readonly ConcurrentDictionary<
             string,
-            (DateTime ExpiresUtc, Metadata Info)
-        > CimDClientCache = new();
+            (DateTime ExpiresUTC, Metadata Info)
+        > CIMDClientCache = new();
 
-        private static readonly HttpClient CimDHttpClient = CreateCimDHttpClient();
+        private static readonly HttpClient CIMDHttpClient = CreateCIMDHttpClient();
 
-        private static HttpClient CreateCimDHttpClient()
+        private static HttpClient CreateCIMDHttpClient()
         {
             SocketsHttpHandler Handler = new()
             {
@@ -61,6 +56,7 @@ namespace OpenGate.Authentication
                 // Connect only to validated public addresses (the type
                 // name is intentionally not referenced; parameters are
                 // inferred from the ConnectCallback delegate).
+
                 ConnectCallback = async (Context, CancellationToken) =>
                 {
                     IPAddress[] Addresses = await Dns.GetHostAddressesAsync(
@@ -160,33 +156,33 @@ namespace OpenGate.Authentication
             return true;
         }
 
-        internal static bool IsCimdClientId(string ClientId)
+        internal static bool IsCIMDClientID(string ClientId)
         {
             return ClientId.Length <= 2048
                 && System.Uri.TryCreate(
                     ClientId,
                     UriKind.Absolute,
-                    out Uri? ParsedUri
+                    out Uri? ParsedURI
                 )
-                && ParsedUri.Scheme == Uri.UriSchemeHttps
-                && ParsedUri.Host.Length > 0
-                && ParsedUri.UserInfo.Length == 0
-                && ParsedUri.Fragment.Length == 0
-                && ParsedUri.Query.Length == 0
-                && ParsedUri.Port == 443;
+                && ParsedURI.Scheme == Uri.UriSchemeHttps
+                && ParsedURI.Host.Length > 0
+                && ParsedURI.UserInfo.Length == 0
+                && ParsedURI.Fragment.Length == 0
+                && ParsedURI.Query.Length == 0
+                && ParsedURI.Port == 443;
         }
 
-        private static bool TryResolveCimdClient(
+        private static bool TryResolveCIMDClient(
             string ClientId,
             out Metadata? Info
         )
         {
             Info = null;
-            if (!IsCimdClientId(ClientId))
+            if (!IsCIMDClientID(ClientId))
             {
                 if (ClientId.Contains("://", StringComparison.Ordinal))
                 {
-                    LogCimdFailure(
+                    LogCIMDFailure(
                         ClientId,
                         "client_id is not a valid CIMD document URL (https, port 443, no query/fragment)"
                     );
@@ -194,11 +190,11 @@ namespace OpenGate.Authentication
                 return false;
             }
             if (
-                CimDClientCache.TryGetValue(
+                CIMDClientCache.TryGetValue(
                     ClientId,
-                    out (DateTime ExpiresUtc, Metadata Info) Entry
+                    out (DateTime ExpiresUTC, Metadata Info) Entry
                 )
-                && Entry.ExpiresUtc > DateTime.UtcNow
+                && Entry.ExpiresUTC > DateTime.UtcNow
             )
             {
                 Info = Entry.Info;
@@ -211,41 +207,42 @@ namespace OpenGate.Authentication
                 // exact client_id from the environment, so the full
                 // CIMD flow is verifiable without a public 443 host.
                 // Debug-only; Release never reads these variables.
+
                 string? TestClientId = Environment.GetEnvironmentVariable(
                     "OPEN_GATE_CIMD_TEST_CLIENT_ID"
                 );
-                string? TestJson = Environment.GetEnvironmentVariable(
+                string? TestJSON = Environment.GetEnvironmentVariable(
                     "OPEN_GATE_CIMD_TEST_METADATA_JSON"
                 );
                 if (
                     !string.IsNullOrEmpty(TestClientId)
-                    && !string.IsNullOrEmpty(TestJson)
+                    && !string.IsNullOrEmpty(TestJSON)
                     && string.Equals(ClientId, TestClientId, StringComparison.Ordinal)
                 )
                 {
-                    (Info, _) = ParseCimdDocument(
+                    (Info, _) = ParseCIMDDocument(
                         ClientId,
-                        Encoding.UTF8.GetBytes(TestJson)
+                        Encoding.UTF8.GetBytes(TestJSON)
                     );
                     return Info != null;
                 }
 #endif
-                Uri CurrentUri = new(ClientId);
+                Uri CurrentURI = new(ClientId);
                 if (
-                    IPAddress.TryParse(CurrentUri.Host, out IPAddress? LiteralIp)
+                    IPAddress.TryParse(CurrentURI.Host, out IPAddress? LiteralIp)
                     && !IsPublicAddress(LiteralIp)
                 )
                 {
-                    LogCimdFailure(ClientId, "metadata host is not a public address");
+                    LogCIMDFailure(ClientId, "metadata host is not a public address");
                     return false;
                 }
                 HttpResponseMessage? Response = null;
                 for (int Hop = 0; Hop <= 3; Hop++)
                 {
-                    using HttpRequestMessage Request = new(HttpMethod.Get, CurrentUri);
+                    using HttpRequestMessage Request = new(HttpMethod.Get, CurrentURI);
                     Request.Headers.Accept.ParseAdd("application/json");
                     Request.Headers.UserAgent.ParseAdd("Open-Gate/1.0 CIMD");
-                    Response = CimDHttpClient.Send(Request);
+                    Response = CIMDHttpClient.Send(Request);
                     if (
                         Response.StatusCode
                         is HttpStatusCode.MovedPermanently
@@ -261,24 +258,24 @@ namespace OpenGate.Authentication
                         if (
                             Location == null
                             || Hop >= 3
-                            || !Uri.TryCreate(CurrentUri, Location, out Uri? NextUri)
-                            || !IsSafeCimdRedirectTarget(NextUri)
+                            || !Uri.TryCreate(CurrentURI, Location, out Uri? NextURI)
+                            || !IsSafeCIMDRedirectTarget(NextURI)
                         )
                         {
-                            LogCimdFailure(
+                            LogCIMDFailure(
                                 ClientId,
                                 "metadata redirect could not be followed safely"
                             );
                             return false;
                         }
-                        CurrentUri = NextUri;
+                        CurrentURI = NextURI;
                         continue;
                     }
                     break;
                 }
                 if (Response == null || !Response.IsSuccessStatusCode)
                 {
-                    LogCimdFailure(
+                    LogCIMDFailure(
                         ClientId,
                         Response == null
                             ? "no response"
@@ -304,7 +301,7 @@ namespace OpenGate.Authentication
                         )
                     )
                     {
-                        LogCimdFailure(
+                        LogCIMDFailure(
                             ClientId,
                             $"unexpected content type {MediaType}"
                         );
@@ -313,17 +310,17 @@ namespace OpenGate.Authentication
                     byte[]? Payload = ReadBoundedContent(Response.Content, 65536);
                     if (Payload == null)
                     {
-                        LogCimdFailure(ClientId, "metadata response too large");
+                        LogCIMDFailure(ClientId, "metadata response too large");
                         return false;
                     }
-                    (Info, string ParseReason) = ParseCimdDocument(ClientId, Payload);
+                    (Info, string ParseReason) = ParseCIMDDocument(ClientId, Payload);
                     if (Info == null)
                     {
-                        LogCimdFailure(ClientId, ParseReason);
+                        LogCIMDFailure(ClientId, ParseReason);
                         return false;
                     }
                 }
-                CimDClientCache[ClientId] = (
+                CIMDClientCache[ClientId] = (
                     DateTime.UtcNow.AddMinutes(10L),
                     Info
                 );
@@ -331,12 +328,12 @@ namespace OpenGate.Authentication
             }
             catch (Exception Ex)
             {
-                LogCimdFailure(ClientId, Ex.GetType().Name);
+                LogCIMDFailure(ClientId, Ex.GetType().Name);
                 return false;
             }
         }
 
-        private static bool IsSafeCimdRedirectTarget(Uri Target)
+        private static bool IsSafeCIMDRedirectTarget(Uri Target)
         {
             return Target.Scheme == Uri.UriSchemeHttps
                 && Target.Host.Length > 0
@@ -348,22 +345,20 @@ namespace OpenGate.Authentication
                 );
         }
 
-        private static string? LastCimdFailureHost;
+        private static string? LastCIMDFailureHost;
+        private static string? LastCIMDFailureReason;
+        private static DateTime LastCIMDFailureUTC;
 
-        private static string? LastCimdFailureReason;
-
-        private static DateTime LastCimdFailureUtc;
-
-        private static void LogCimdFailure(string ClientId, string Reason)
+        private static void LogCIMDFailure(string ClientId, string Reason)
         {
             string Host = "<invalid>";
             if (Uri.TryCreate(ClientId, UriKind.Absolute, out Uri? Parsed))
             {
                 Host = Parsed.Host;
             }
-            LastCimdFailureHost = Host;
-            LastCimdFailureReason = Reason;
-            LastCimdFailureUtc = DateTime.UtcNow;
+            LastCIMDFailureHost = Host;
+            LastCIMDFailureReason = Reason;
+            LastCIMDFailureUTC = DateTime.UtcNow;
             App.Warning(
                 "CIMD metadata fetch failed for host '"
                     + Host
@@ -389,7 +384,7 @@ namespace OpenGate.Authentication
             return Copy.ToArray();
         }
 
-        private static (Metadata? Info, string Reason) ParseCimdDocument(
+        private static (Metadata? Info, string Reason) ParseCIMDDocument(
             string ClientId,
             byte[] Payload
         )
@@ -442,13 +437,13 @@ namespace OpenGate.Authentication
                     }
                     string Value = Redirect.GetString()!;
                     if (
-                        !Uri.TryCreate(Value, UriKind.Absolute, out Uri? RedirectUri)
-                        || RedirectUri.Fragment.Length > 0
+                        !Uri.TryCreate(Value, UriKind.Absolute, out Uri? RedirectURI)
+                        || RedirectURI.Fragment.Length > 0
                         || !(
-                            RedirectUri.Scheme == Uri.UriSchemeHttps
+                            RedirectURI.Scheme == Uri.UriSchemeHttps
                             || (
-                                RedirectUri.Scheme == Uri.UriSchemeHttp
-                                && RedirectUri.Host
+                                RedirectURI.Scheme == Uri.UriSchemeHttp
+                                && RedirectURI.Host
                                     is "localhost" or "127.0.0.1" or "::1"
                             )
                         )
@@ -523,39 +518,39 @@ namespace OpenGate.Authentication
                         return (null, $"token_endpoint_auth_method '{AuthMethod}' unsupported");
                     }
                 }
-                string? JwksUri = null;
-                if (Root.TryGetProperty("jwks_uri", out JsonElement JwksUriElement))
+                string? JwksURI = null;
+                if (Root.TryGetProperty("jwks_uri", out JsonElement JwksURIElement))
                 {
-                    string? JwksUriValue =
-                        JwksUriElement.ValueKind == JsonValueKind.String
-                            ? JwksUriElement.GetString()
+                    string? JwksURIValue =
+                        JwksURIElement.ValueKind == JsonValueKind.String
+                            ? JwksURIElement.GetString()
                             : null;
                     if (
-                        JwksUriValue == null
-                        || JwksUriValue.Length > 2048
+                        JwksURIValue == null
+                        || JwksURIValue.Length > 2048
                         || !Uri.TryCreate(
-                            JwksUriValue,
+                            JwksURIValue,
                             UriKind.Absolute,
-                            out Uri? JwksUriParsed
+                            out Uri? JwksURIParsed
                         )
-                        || JwksUriParsed.Scheme != Uri.UriSchemeHttps
-                        || JwksUriParsed.Host.Length == 0
+                        || JwksURIParsed.Scheme != Uri.UriSchemeHttps
+                        || JwksURIParsed.Host.Length == 0
                     )
                     {
                         return (null, "jwks_uri invalid");
                     }
-                    JwksUri = JwksUriValue;
+                    JwksURI = JwksURIValue;
                 }
-                string? JwksJson = null;
+                string? JwksJSON = null;
                 if (Root.TryGetProperty("jwks", out JsonElement JwksElement))
                 {
                     if (JwksElement.ValueKind != JsonValueKind.Object)
                     {
                         return (null, "jwks invalid");
                     }
-                    JwksJson = JwksElement.GetRawText();
+                    JwksJSON = JwksElement.GetRawText();
                 }
-                if (AuthMethod == "private_key_jwt" && JwksUri == null && JwksJson == null)
+                if (AuthMethod == "private_key_jwt" && JwksURI == null && JwksJSON == null)
                 {
                     return (null, "private_key_jwt requires jwks or jwks_uri");
                 }
@@ -575,12 +570,12 @@ namespace OpenGate.Authentication
                     new Metadata
                     {
                         ClientID = ClientId,
-                        RedirectUris = [.. RedirectList],
+                        RedirectURIs = [.. RedirectList],
                         GrantTypes = GrantTypes,
                         AuthMethod = AuthMethod,
                         Scope = Scope,
-                        JwksUri = JwksUri,
-                        JwksJson = JwksJson,
+                        JwksURI = JwksURI,
+                        JwksJSON = JwksJSON,
                     },
                     string.Empty
                 );
@@ -589,8 +584,8 @@ namespace OpenGate.Authentication
 
         private static readonly ConcurrentDictionary<
             string,
-            (DateTime ExpiresUtc, string JwksJson)
-        > CimDClientCacheJwks = new();
+            (DateTime ExpiresUTC, string JwksJSON)
+        > CIMDClientCacheJwks = new();
 
         private static readonly ConcurrentDictionary<string, DateTime>
             SeenClientAssertionIds = new();
@@ -600,11 +595,12 @@ namespace OpenGate.Authentication
         // JWKS, iss/sub bound to the CIMD client_id, audience bound to
         // this server's token endpoint or issuer origin, expiry with a
         // small clock-skew allowance, and jti replay rejection.
-        private static bool VerifyCimdClientAssertion(
+
+        private static bool VerifyCIMDClientAssertion(
             Metadata Info,
             string? Assertion,
             string? AssertionType,
-            string AudienceBaseUrl,
+            string AudienceBaseURL,
             out string ErrorDescription
         )
         {
@@ -627,12 +623,12 @@ namespace OpenGate.Authentication
             try
             {
                 using JsonDocument HeaderDoc = JsonDocument.Parse(
-                    Base64UrlDecode(Parts[0])
+                    Base64URLDecode(Parts[0])
                 );
                 using JsonDocument PayloadDoc = JsonDocument.Parse(
-                    Base64UrlDecode(Parts[1])
+                    Base64URLDecode(Parts[1])
                 );
-                byte[] Signature = Base64UrlDecode(Parts[2]);
+                byte[] Signature = Base64URLDecode(Parts[2]);
                 JsonElement Header = HeaderDoc.RootElement;
                 JsonElement Payload = PayloadDoc.RootElement;
                 if (
@@ -650,13 +646,13 @@ namespace OpenGate.Authentication
                     return false;
                 }
                 string? Kid = GetStringClaim(Header, "kid");
-                string? JwksJson = ResolveCimdJwksJson(Info);
-                if (JwksJson == null)
+                string? JwksJSON = ResolveCIMDJwksJSON(Info);
+                if (JwksJSON == null)
                 {
                     ErrorDescription = "Client signing keys unavailable.";
                     return false;
                 }
-                using RSA? Rsa = FindRsaKey(JwksJson, Kid);
+                using RSA? Rsa = FindRsaKey(JwksJSON, Kid);
                 if (Rsa == null)
                 {
                     ErrorDescription = "Client signing key not found.";
@@ -680,7 +676,7 @@ namespace OpenGate.Authentication
                     ErrorDescription = "Client assertion issuer/subject mismatch.";
                     return false;
                 }
-                string TokenEndpoint = AudienceBaseUrl.TrimEnd('/') + "/oauth/token";
+                string TokenEndpoint = AudienceBaseURL.TrimEnd('/') + "/oauth/token";
                 bool AudienceOk = false;
                 if (Payload.TryGetProperty("aud", out JsonElement AudElement))
                 {
@@ -688,14 +684,14 @@ namespace OpenGate.Authentication
                     {
                         string? Aud = AudElement.GetString();
                         AudienceOk =
-                            Aud == AudienceBaseUrl || Aud == TokenEndpoint;
+                            Aud == AudienceBaseURL || Aud == TokenEndpoint;
                     }
                     else if (AudElement.ValueKind == JsonValueKind.Array)
                     {
                         AudienceOk = AudElement.EnumerateArray().Any(Entry =>
                             Entry.ValueKind == JsonValueKind.String
                             && (
-                                Entry.GetString() == AudienceBaseUrl
+                                Entry.GetString() == AudienceBaseURL
                                 || Entry.GetString() == TokenEndpoint
                             )
                         );
@@ -765,7 +761,7 @@ namespace OpenGate.Authentication
                 : null;
         }
 
-        private static byte[] Base64UrlDecode(string Value)
+        private static byte[] Base64URLDecode(string Value)
         {
             string Base64 = Value.Replace('-', '+').Replace('_', '/');
             switch (Base64.Length % 4)
@@ -780,31 +776,31 @@ namespace OpenGate.Authentication
             return Convert.FromBase64String(Base64);
         }
 
-        private static string? ResolveCimdJwksJson(Metadata Info)
+        private static string? ResolveCIMDJwksJSON(Metadata Info)
         {
-            if (!string.IsNullOrEmpty(Info.JwksJson))
+            if (!string.IsNullOrEmpty(Info.JwksJSON))
             {
-                return Info.JwksJson;
+                return Info.JwksJSON;
             }
-            if (string.IsNullOrEmpty(Info.JwksUri))
+            if (string.IsNullOrEmpty(Info.JwksURI))
             {
                 return null;
             }
             if (
-                CimDClientCacheJwks.TryGetValue(
-                    Info.JwksUri,
-                    out (DateTime ExpiresUtc, string JwksJson) Entry
+                CIMDClientCacheJwks.TryGetValue(
+                    Info.JwksURI,
+                    out (DateTime ExpiresUTC, string JwksJSON) Entry
                 )
-                && Entry.ExpiresUtc > DateTime.UtcNow
+                && Entry.ExpiresUTC > DateTime.UtcNow
             )
             {
-                return Entry.JwksJson;
+                return Entry.JwksJSON;
             }
             try
             {
-                using HttpRequestMessage Request = new(HttpMethod.Get, Info.JwksUri);
+                using HttpRequestMessage Request = new(HttpMethod.Get, Info.JwksURI);
                 Request.Headers.Accept.ParseAdd("application/json");
-                using HttpResponseMessage Response = CimDHttpClient.Send(Request);
+                using HttpResponseMessage Response = CIMDHttpClient.Send(Request);
                 if (!Response.IsSuccessStatusCode)
                 {
                     return null;
@@ -815,7 +811,7 @@ namespace OpenGate.Authentication
                     return null;
                 }
                 string Json = Encoding.UTF8.GetString(Payload);
-                CimDClientCacheJwks[Info.JwksUri] = (
+                CIMDClientCacheJwks[Info.JwksURI] = (
                     DateTime.UtcNow.AddMinutes(10L),
                     Json
                 );
@@ -827,11 +823,11 @@ namespace OpenGate.Authentication
             }
         }
 
-        private static RSA? FindRsaKey(string JwksJson, string? Kid)
+        private static RSA? FindRsaKey(string JwksJSON, string? Kid)
         {
             try
             {
-                using JsonDocument Document = JsonDocument.Parse(JwksJson);
+                using JsonDocument Document = JsonDocument.Parse(JwksJSON);
                 if (
                     !Document.RootElement.TryGetProperty(
                         "keys",
@@ -883,8 +879,8 @@ namespace OpenGate.Authentication
                 Rsa.ImportParameters(
                     new RSAParameters
                     {
-                        Modulus = Base64UrlDecode(GetStringClaim(Selected.Value, "n")!),
-                        Exponent = Base64UrlDecode(GetStringClaim(Selected.Value, "e")!),
+                        Modulus = Base64URLDecode(GetStringClaim(Selected.Value, "n")!),
+                        Exponent = Base64URLDecode(GetStringClaim(Selected.Value, "e")!),
                     }
                 );
                 return Rsa;

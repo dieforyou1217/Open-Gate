@@ -14,20 +14,15 @@ namespace OpenGate.Tunnel
     // daemon until explicitly turned off, and the public URL is the node's
     // stable <machine>.<tailnet>.ts.net name, so client connector
     // configuration never needs updating across restarts.
+
     internal sealed partial class Host : IAsyncDisposable
     {
         private volatile bool FunnelActive;
-
         private static Process? ActiveTunnelProcess;
-
         private static nint ActiveTunnelJobHandle;
-
         private int LocalPort = ServerSettings.DefaultPort;
-
         internal string? PublicURL { get; private set; }
-
         internal string? MCPURL => PublicURL != null ? PublicURL.TrimEnd('/') + "/mcp" : null;
-
         internal bool IsRunning => FunnelActive;
 
         private const string TailscaleNotFoundMessage =
@@ -44,9 +39,9 @@ namespace OpenGate.Tunnel
         )
         {
             int Port = ServerSettings.DefaultPort;
-            if (Uri.TryCreate(LocalURL, UriKind.Absolute, out Uri? LocalUri))
+            if (Uri.TryCreate(LocalURL, UriKind.Absolute, out Uri? LocalURI))
             {
-                Port = LocalUri.Port;
+                Port = LocalURI.Port;
             }
             DateTime Deadline = DateTime.UtcNow + Timeout;
             TimeSpan Remaining() => Deadline - DateTime.UtcNow;
@@ -65,7 +60,7 @@ namespace OpenGate.Tunnel
                         : TailscaleNotSignedInMessage
                 );
             }
-            string? DnsName = null;
+            string? DNSName = null;
             try
             {
                 using JsonDocument Document = JsonDocument.Parse(StatusOutput);
@@ -86,10 +81,10 @@ namespace OpenGate.Tunnel
                 }
                 if (
                     Document.RootElement.TryGetProperty("Self", out JsonElement Self)
-                    && Self.TryGetProperty("DNSName", out JsonElement DnsElement)
+                    && Self.TryGetProperty("DNSName", out JsonElement DNSElement)
                 )
                 {
-                    DnsName = DnsElement.GetString();
+                    DNSName = DNSElement.GetString();
                 }
             }
             catch (Exception Ex) when (Ex is JsonException or InvalidOperationException) { }
@@ -118,9 +113,9 @@ namespace OpenGate.Tunnel
                         FunnelFailureMessage(FunnelOutput, FunnelError)
                     );
                 }
-                string? PublicUrl = await TryGetFunnelUrlAsync(Port, CancellationToken);
-                PublicUrl ??= DnsName != null ? "https://" + DnsName.TrimEnd('.') : null;
-                if (PublicUrl == null)
+                string? PublicURL = await TryGetFunnelURLAsync(Port, CancellationToken);
+                PublicURL ??= DNSName != null ? "https://" + DNSName.TrimEnd('.') : null;
+                if (PublicURL == null)
                 {
                     throw new InvalidOperationException(
                         "Tailscale Funnel started but its public URL could not be determined. Run 'tailscale funnel status' to check."
@@ -128,7 +123,7 @@ namespace OpenGate.Tunnel
                 }
                 Host Host = new();
                 Host.LocalPort = Port;
-                Host.PublicURL = PublicUrl.TrimEnd('/');
+                Host.PublicURL = PublicURL.TrimEnd('/');
                 Host.FunnelActive = true;
                 return Host;
             }
@@ -159,9 +154,10 @@ namespace OpenGate.Tunnel
         // `tailscale funnel off`, daemon restart). A null URL from a
         // successful status query means Funnel is off; a failed query
         // keeps the last known state rather than flapping the UI.
+
         internal async Task RefreshStateAsync()
         {
-            (bool Succeeded, string? Url) = await QueryFunnelUrlAsync(
+            (bool Succeeded, string? Url) = await QueryFunnelURLAsync(
                 LocalPort,
                 CancellationToken.None
             );
@@ -170,6 +166,7 @@ namespace OpenGate.Tunnel
                 // The status query itself failed (CLI hung, daemon busy):
                 // keep the last known state instead of flapping to
                 // Disconnected on a transient lookup failure.
+
                 return;
             }
             if (Url != null)
@@ -235,19 +232,20 @@ namespace OpenGate.Tunnel
             await StopFunnelAsync();
         }
 
-        private static async Task<string?> TryGetFunnelUrlAsync(
+        private static async Task<string?> TryGetFunnelURLAsync(
             int Port,
             CancellationToken CancellationToken
         )
         {
-            (_, string? Url) = await QueryFunnelUrlAsync(Port, CancellationToken);
+            (_, string? Url) = await QueryFunnelURLAsync(Port, CancellationToken);
             return Url;
         }
 
         // Succeeded distinguishes "daemon answered: Funnel is off" (true,
         // null URL) from "the query itself failed" (false), so callers
         // that refresh cached state do not flap on transient CLI errors.
-        private static async Task<(bool Succeeded, string? Url)> QueryFunnelUrlAsync(
+
+        private static async Task<(bool Succeeded, string? Url)> QueryFunnelURLAsync(
             int Port,
             CancellationToken CancellationToken
         )
@@ -272,6 +270,7 @@ namespace OpenGate.Tunnel
                 // Current format (tailscale 1.106):
                 //   { "Web": { "<host>:443": { "Handlers": { "/":
                 //       { "Proxy": "http://127.0.0.1:<port>" } } } }
+
                 if (
                     Root.TryGetProperty("Web", out JsonElement Web)
                     && Web.ValueKind == JsonValueKind.Object
@@ -294,6 +293,7 @@ namespace OpenGate.Tunnel
                 }
                 // Alternate format fallback: top-level https:// server
                 // keys whose handler text mentions the local port.
+
                 string PortText = ":" + Port.ToString(CultureInfo.InvariantCulture);
                 foreach (JsonProperty Server in Root.EnumerateObject())
                 {
@@ -333,9 +333,9 @@ namespace OpenGate.Tunnel
                         && Uri.TryCreate(
                             Property.Value.GetString(),
                             UriKind.Absolute,
-                            out Uri? ProxyUri
+                            out Uri? ProxyURI
                         )
-                        && ProxyUri.Port == Port
+                        && ProxyURI.Port == Port
                     )
                     {
                         return Property.Value.GetString();
@@ -376,10 +376,8 @@ namespace OpenGate.Tunnel
         }
 
         private static readonly Lock PinnedHostNameLock = new();
-
         private static string? CachedPinnedHostName;
-
-        private static DateTime PinnedResolutionLastFailureUtc;
+        private static DateTime PinnedResolutionLastFailureUTC;
 
         // The exact Tailscale Funnel hostname for this node — its stable
         // <machine>.<tailnet>.ts.net DNS name from `tailscale status` —
@@ -392,6 +390,7 @@ namespace OpenGate.Tunnel
         // seconds so request threads cannot queue behind repeated
         // 5-second subprocess waits, and a later call can succeed once
         // Tailscale is running.
+
         internal static string? ResolvePinnedFunnelHostName()
         {
             lock (PinnedHostNameLock)
@@ -401,8 +400,8 @@ namespace OpenGate.Tunnel
                     return CachedPinnedHostName;
                 }
                 if (
-                    PinnedResolutionLastFailureUtc != default
-                    && DateTime.UtcNow - PinnedResolutionLastFailureUtc
+                    PinnedResolutionLastFailureUTC != default
+                    && DateTime.UtcNow - PinnedResolutionLastFailureUTC
                         < TimeSpan.FromSeconds(30L)
                 )
                 {
@@ -417,35 +416,35 @@ namespace OpenGate.Tunnel
                     ).GetAwaiter().GetResult();
                     if (ExitCode != 0)
                     {
-                        PinnedResolutionLastFailureUtc = DateTime.UtcNow;
+                        PinnedResolutionLastFailureUTC = DateTime.UtcNow;
                         return null;
                     }
                     using JsonDocument Document = JsonDocument.Parse(Stdout);
                     if (
                         Document.RootElement.TryGetProperty("Self", out JsonElement Self)
-                        && Self.TryGetProperty("DNSName", out JsonElement DnsElement)
+                        && Self.TryGetProperty("DNSName", out JsonElement DNSElement)
                     )
                     {
-                        string? DnsName = DnsElement.GetString()?.TrimEnd('.');
+                        string? DNSName = DNSElement.GetString()?.TrimEnd('.');
                         if (
-                            !string.IsNullOrWhiteSpace(DnsName)
-                            && DnsName.Contains('.')
-                            && DnsName.All(Character =>
+                            !string.IsNullOrWhiteSpace(DNSName)
+                            && DNSName.Contains('.')
+                            && DNSName.All(Character =>
                                 char.IsAsciiLetterOrDigit(Character)
                                 || Character is '-' or '.' or '_'
                             )
                         )
                         {
-                            CachedPinnedHostName = DnsName.ToLowerInvariant();
+                            CachedPinnedHostName = DNSName.ToLowerInvariant();
                             return CachedPinnedHostName;
                         }
                     }
                 }
                 catch (Exception)
                 {
-                    PinnedResolutionLastFailureUtc = DateTime.UtcNow;
+                    PinnedResolutionLastFailureUTC = DateTime.UtcNow;
                 }
-                PinnedResolutionLastFailureUtc = DateTime.UtcNow;
+                PinnedResolutionLastFailureUTC = DateTime.UtcNow;
                 return null;
             }
         }
@@ -533,6 +532,7 @@ namespace OpenGate.Tunnel
                 // still awaiting approval) loses its kill-on-close
                 // protection together with its process instead of
                 // leaking the handle.
+
                 nint PreviousJobHandle = Interlocked.Exchange(
                     ref ActiveTunnelJobHandle,
                     JobHandle
@@ -555,28 +555,19 @@ namespace OpenGate.Tunnel
         }
 
         private const uint JobObjectLimitKillOnJobClose = 0x00002000;
-
         private const int JobObjectExtendedLimitInformationClass = 9;
 
         [StructLayout(LayoutKind.Sequential)]
         private struct JobObjectBasicLimitInformation
         {
             public long PerProcessUserTimeQuota;
-
             public long PerJobUserTimeQuota;
-
             public uint LimitFlags;
-
             public nuint MinimumWorkingSetSize;
-
             public nuint MaximumWorkingSetSize;
-
             public uint ActiveProcessLimit;
-
             public nuint Affinity;
-
             public uint PriorityClass;
-
             public uint SchedulingClass;
         }
 
@@ -584,15 +575,10 @@ namespace OpenGate.Tunnel
         private struct JobObjectIoCounters
         {
             public ulong ReadOperationCount;
-
             public ulong WriteOperationCount;
-
             public ulong OtherOperationCount;
-
             public ulong ReadTransferCount;
-
             public ulong WriteTransferCount;
-
             public ulong OtherTransferCount;
         }
 
@@ -600,15 +586,10 @@ namespace OpenGate.Tunnel
         private struct JobObjectExtendedLimitInformation
         {
             public JobObjectBasicLimitInformation BasicLimitInformation;
-
             public JobObjectIoCounters IoInfo;
-
             public nuint ProcessMemoryLimit;
-
             public nuint JobMemoryLimit;
-
             public nuint PeakProcessMemoryUsed;
-
             public nuint PeakJobMemoryUsed;
         }
 
@@ -679,6 +660,7 @@ namespace OpenGate.Tunnel
                     // approval URL appears, grant a five-minute grace
                     // period instead of killing the waiting command at
                     // the ordinary startup timeout.
+
                     if (
                         !ApprovalDeadlineExtended
                         && Line.Contains(
@@ -760,6 +742,7 @@ namespace OpenGate.Tunnel
             {
                 // Cancellation must not leave the waiting CLI running: kill
                 // it (and its job) before the cancellation propagates.
+
                 try
                 {
                     if (!Process.HasExited)
@@ -792,15 +775,15 @@ namespace OpenGate.Tunnel
                 string PartialOutput = (Snapshot(StdoutBuilder) + " " + Snapshot(StderrBuilder))
                     .Trim();
                 string ApprovalHint = string.Empty;
-                int UrlIndex = PartialOutput.IndexOf(
+                int URLIndex = PartialOutput.IndexOf(
                     "https://",
                     StringComparison.OrdinalIgnoreCase
                 );
-                if (UrlIndex >= 0)
+                if (URLIndex >= 0)
                 {
-                    int UrlEnd = PartialOutput.IndexOfAny([' ', '\r', '\n', '\t'], UrlIndex);
+                    int URLEnd = PartialOutput.IndexOfAny([' ', '\r', '\n', '\t'], URLIndex);
                     string Url =
-                        UrlEnd >= 0 ? PartialOutput[UrlIndex..UrlEnd] : PartialOutput[UrlIndex..];
+                        URLEnd >= 0 ? PartialOutput[URLIndex..URLEnd] : PartialOutput[URLIndex..];
                     ApprovalHint = " Approval may be required in your browser: " + Url;
                 }
                 double WaitedSeconds = (DateTime.UtcNow - StartedAtUTC).TotalSeconds;
@@ -812,6 +795,7 @@ namespace OpenGate.Tunnel
             // Let async output readers drain the final lines instead
             // of sampling after an arbitrary fixed delay that can
             // truncate status JSON or the Funnel URL under load.
+
             string PreviousStdout = Snapshot(StdoutBuilder);
             string PreviousStderr = Snapshot(StderrBuilder);
             for (int DrainAttempt = 0; DrainAttempt < 40; DrainAttempt++)

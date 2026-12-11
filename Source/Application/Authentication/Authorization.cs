@@ -15,7 +15,8 @@ namespace OpenGate.Authentication
         // Fully inline: no external assets, fonts, or scripts.
         // Consent-page values are client-supplied; escape them before
         // embedding in the authorization HTML.
-        private static string HtmlEncodeText(string Text)
+
+        private static string HTMLEncodeText(string Text)
         {
             return Text.Replace("&", "&amp;", StringComparison.Ordinal)
                 .Replace("<", "&lt;", StringComparison.Ordinal)
@@ -26,6 +27,7 @@ namespace OpenGate.Authentication
 
         // Host-only form of a (possibly URL-shaped) client_id for log
         // lines: never log full client IDs, paths, or query strings.
+
         private static string SafeClientHostForLog(string ClientId)
         {
             return Uri.TryCreate(ClientId, UriKind.Absolute, out Uri? Parsed)
@@ -36,22 +38,23 @@ namespace OpenGate.Authentication
         // Rejection reason for CIMD clients whose metadata could not
         // be resolved, enriched with the most recent fetch failure
         // (host + reason) when one was just recorded.
-        private static string CimdRejectionReason()
+
+        private static string CIMDRejectionReason()
         {
             if (
-                LastCimdFailureHost != null
-                && LastCimdFailureReason != null
-                && DateTime.UtcNow - LastCimdFailureUtc < TimeSpan.FromSeconds(30L)
+                LastCIMDFailureHost != null
+                && LastCIMDFailureReason != null
+                && DateTime.UtcNow - LastCIMDFailureUTC < TimeSpan.FromSeconds(30L)
             )
             {
                 return (
-                    $"CIMD metadata fetch failed for host '{LastCimdFailureHost}': {LastCimdFailureReason}"
+                    $"CIMD metadata fetch failed for host '{LastCIMDFailureHost}': {LastCIMDFailureReason}"
                 );
             }
             return "CIMD client redirect not registered (metadata fetch failed or redirect mismatch)";
         }
 
-        private static string AuthorizationPage(string BodyHtml)
+        private static string AuthorizationPage(string BodyHTML)
         {
             const string Mark =
                 "<svg viewBox=\"0 0 120 64\" role=\"img\" aria-label=\"Open-Gate\">"
@@ -87,7 +90,7 @@ namespace OpenGate.Authentication
                 + Mark
                 + "</div>"
                 + "<p class=\"eyebrow\">Open-Gate</p>"
-                + BodyHtml
+                + BodyHTML
                 + "</main></body></html>";
         }
 
@@ -173,6 +176,7 @@ namespace OpenGate.Authentication
                         // Validate the whole metadata shape before
                         // allocating any client state: malformed
                         // registrations must leave nothing behind.
+
                         if (Document.RootElement.ValueKind != JsonValueKind.Object)
                         {
                             return Results.BadRequest(
@@ -195,11 +199,11 @@ namespace OpenGate.Authentication
                                 && Element.ValueKind == JsonValueKind.Array
                             )
                             {
-                                foreach (JsonElement UriElement in Element.EnumerateArray())
+                                foreach (JsonElement URIElement in Element.EnumerateArray())
                                 {
-                                    if (UriElement.ValueKind == JsonValueKind.String)
+                                    if (URIElement.ValueKind == JsonValueKind.String)
                                     {
-                                        string? Value = UriElement.GetString();
+                                        string? Value = URIElement.GetString();
                                         if (!string.IsNullOrEmpty(Value))
                                         {
                                             Values.Add(Value);
@@ -209,8 +213,8 @@ namespace OpenGate.Authentication
                             }
                             return Values;
                         }
-                        List<string> RedirectUris = ReadStringArray("redirect_uris");
-                        if (RedirectUris.Count == 0 || RedirectUris.Count > 20)
+                        List<string> RedirectURIs = ReadStringArray("redirect_uris");
+                        if (RedirectURIs.Count == 0 || RedirectURIs.Count > 20)
                         {
                             return Results.BadRequest(
                                 new Dictionary<string, object?>
@@ -221,21 +225,21 @@ namespace OpenGate.Authentication
                                 }
                             );
                         }
-                        foreach (string RegisteredUri in RedirectUris)
+                        foreach (string RegisteredURI in RedirectURIs)
                         {
                             if (
-                                RegisteredUri.Length > 2048
+                                RegisteredURI.Length > 2048
                                 || !Uri.TryCreate(
-                                    RegisteredUri,
+                                    RegisteredURI,
                                     UriKind.Absolute,
-                                    out Uri? ParsedUri
+                                    out Uri? ParsedURI
                                 )
-                                || ParsedUri.Fragment.Length > 0
+                                || ParsedURI.Fragment.Length > 0
                                 || !(
-                                    ParsedUri.Scheme == "https"
+                                    ParsedURI.Scheme == "https"
                                     || (
-                                        ParsedUri.Scheme == "http"
-                                        && ParsedUri.Host
+                                        ParsedURI.Scheme == "http"
+                                        && ParsedURI.Host
                                             is "localhost" or "127.0.0.1" or "::1"
                                     )
                                 )
@@ -260,6 +264,7 @@ namespace OpenGate.Authentication
                         // Echo a supported requested method; a secret is
                         // still returned because ChatGPT expects one to be
                         // present even for the "none" public-client method.
+
                         string RequestedAuthMethod =
                             Document.RootElement.TryGetProperty(
                                 "token_endpoint_auth_method",
@@ -295,6 +300,7 @@ namespace OpenGate.Authentication
                             // client_credentials would let a self-registered
                             // client mint tokens with no owner involvement;
                             // it is not supported in any form.
+
                             return Results.BadRequest(
                                 new Dictionary<string, object?>
                                 {
@@ -336,18 +342,19 @@ namespace OpenGate.Authentication
                         // (shared with token issuance) makes the pending
                         // swap + persist atomic; on persistence failure
                         // the previous pending registration is restored.
+
                         lock (Service.TokenIssuanceLock)
                         {
                             Service.EnsurePendingLoaded();
                             string? PreviousPendingID = Service.PendingClientID;
                             string? PreviousPendingHash = Service.PendingClientSecretHash;
-                            string[] PreviousPendingRedirects = Service.PendingRedirectUris;
+                            string[] PreviousPendingRedirects = Service.PendingRedirectURIs;
                             string? PreviousPendingMethod = Service.PendingAuthMethod;
                             string[] PreviousPendingGrants = Service.PendingGrantTypes;
                             string? PreviousPendingScope = Service.PendingScope;
                             Service.PendingClientID = ClientID;
                             Service.PendingClientSecretHash = ClientSecretHash;
-                            Service.PendingRedirectUris = [.. RedirectUris];
+                            Service.PendingRedirectURIs = [.. RedirectURIs];
                             Service.PendingAuthMethod = EffectiveAuthMethod;
                             Service.PendingGrantTypes = [.. EffectiveGrants];
                             Service.PendingScope = EffectiveScope;
@@ -355,7 +362,7 @@ namespace OpenGate.Authentication
                                 !Service.PersistPendingRegistration(
                                     ClientID,
                                     ClientSecretHash,
-                                    RedirectUris,
+                                    RedirectURIs,
                                     EffectiveAuthMethod,
                                     EffectiveGrants,
                                     EffectiveScope
@@ -364,7 +371,7 @@ namespace OpenGate.Authentication
                             {
                                 Service.PendingClientID = PreviousPendingID;
                                 Service.PendingClientSecretHash = PreviousPendingHash;
-                                Service.PendingRedirectUris = PreviousPendingRedirects;
+                                Service.PendingRedirectURIs = PreviousPendingRedirects;
                                 Service.PendingAuthMethod = PreviousPendingMethod;
                                 Service.PendingGrantTypes = PreviousPendingGrants;
                                 Service.PendingScope = PreviousPendingScope;
@@ -385,7 +392,7 @@ namespace OpenGate.Authentication
                                 ["client_id"] = ClientID,
                                 ["client_secret"] = ClientSecret,
                                 ["client_id_issued_at"] = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
-                                ["redirect_uris"] = RedirectUris,
+                                ["redirect_uris"] = RedirectURIs,
                                 ["grant_types"] = EffectiveGrants,
                                 ["response_types"] = EffectiveResponseTypes,
                                 ["token_endpoint_auth_method"] = EffectiveAuthMethod,
@@ -403,15 +410,16 @@ namespace OpenGate.Authentication
                     // Reject unregistered clients and redirect URIs before
                     // rendering the consent form: codes must only ever be
                     // delivered to a URI the client actually registered.
+
                     string GetClientID = Context.Request.Query["client_id"].ToString();
-                    string GetRedirectUri = Context.Request.Query[
+                    string GetRedirectURI = Context.Request.Query[
                         "redirect_uri"
                     ].ToString();
                     string GetResponseType = Context.Request.Query[
                         "response_type"
                     ].ToString();
                     string? GetRejection = null;
-                    if (string.IsNullOrEmpty(GetClientID) || string.IsNullOrEmpty(GetRedirectUri))
+                    if (string.IsNullOrEmpty(GetClientID) || string.IsNullOrEmpty(GetRedirectURI))
                     {
                         GetRejection = "missing client_id or redirect_uri";
                     }
@@ -419,17 +427,17 @@ namespace OpenGate.Authentication
                     {
                         GetRejection = $"unsupported response_type '{GetResponseType}'";
                     }
-                    else if (!Service.IsRedirectUriRegistered(GetClientID, GetRedirectUri))
+                    else if (!Service.IsRedirectURIRegistered(GetClientID, GetRedirectURI))
                     {
-                        GetRejection = Service.IsCimdClientId(GetClientID)
-                            ? CimdRejectionReason()
+                        GetRejection = Service.IsCIMDClientID(GetClientID)
+                            ? CIMDRejectionReason()
                             : "redirect URI is not registered for this client";
                     }
                     if (GetRejection != null)
                     {
                         Diagnostics.RecordFailure(
                             "Authentication",
-                            Service.IsCimdClientId(GetClientID)
+                            Service.IsCIMDClientID(GetClientID)
                                 ? GetRejection + "."
                                 : "Authorize GET rejected: " + GetRejection + "."
                         );
@@ -453,6 +461,7 @@ namespace OpenGate.Authentication
                     // Forward every parameter (including resource, scope and
                     // any client-specific extension) so the POST round-trips
                     // exactly what the client sent.
+
                     foreach (
                         KeyValuePair<string, Microsoft.Extensions.Primitives.StringValues> Pair in
                         Context.Request.Query
@@ -465,15 +474,15 @@ namespace OpenGate.Authentication
                             + WebUtility.HtmlEncode(Pair.Value.ToString())
                             + "\">";
                     }
-                    string Html = AuthorizationPage(
+                    string HTML = AuthorizationPage(
                         "<h1>Open-Gate authorization</h1>"
                         + "<p>The client below is asking for access to this Open-Gate server. "
                         + "Check the client and scope before entering your "
                         + "owner secret — approval sends an authorization code to the client.</p>"
                         + "<p style=\"text-align:left\">Client: <strong>"
-                        + HtmlEncodeText(GetClientID)
+                        + HTMLEncodeText(GetClientID)
                         + "</strong><br>Scope: <strong>"
-                        + HtmlEncodeText(
+                        + HTMLEncodeText(
                             string.IsNullOrWhiteSpace(Context.Request.Query["scope"].ToString())
                                 ? ReadScope
                                 : string.Join(
@@ -497,7 +506,7 @@ namespace OpenGate.Authentication
                         + "<button type=\"submit\">Authorize</button>"
                         + "</form>"
                     );
-                    return Results.Content(Html, "text/html");
+                    return Results.Content(HTML, "text/html");
                 }
             );
             App.MapPost(
@@ -506,13 +515,13 @@ namespace OpenGate.Authentication
                 {
                     IFormCollection Form = await Context.Request.ReadFormAsync();
                     string ClientID = Form["client_id"].ToString();
-                    string RedirectUri = Form["redirect_uri"].ToString();
+                    string RedirectURI = Form["redirect_uri"].ToString();
                     string State = Form["state"].ToString();
                     string ResponseType = Form["response_type"].ToString();
                     string CodeChallengeValue = Form["code_challenge"].ToString();
                     string CodeChallengeMethod = Form["code_challenge_method"].ToString();
                     bool RedirectValid =
-                        Uri.TryCreate(RedirectUri, UriKind.Absolute, out Uri? RedirectTarget)
+                        Uri.TryCreate(RedirectURI, UriKind.Absolute, out Uri? RedirectTarget)
                         && (
                             RedirectTarget.Scheme == "https"
                             || (
@@ -553,10 +562,10 @@ namespace OpenGate.Authentication
                         PostRejection =
                             $"unsupported code_challenge_method '{CodeChallengeMethod}'";
                     }
-                    else if (!Service.IsRedirectUriRegistered(ClientID, RedirectUri))
+                    else if (!Service.IsRedirectURIRegistered(ClientID, RedirectURI))
                     {
-                        PostRejection = Service.IsCimdClientId(ClientID)
-                            ? CimdRejectionReason()
+                        PostRejection = Service.IsCIMDClientID(ClientID)
+                            ? CIMDRejectionReason()
                             : "redirect URI is not registered for this client";
                     }
                     else if (!Service.IsScopeRegistered(ClientID, Form["scope"].ToString()))
@@ -568,7 +577,7 @@ namespace OpenGate.Authentication
                     {
                         Diagnostics.RecordFailure(
                             "Authentication",
-                            Service.IsCimdClientId(ClientID)
+                            Service.IsCIMDClientID(ClientID)
                                 ? PostRejection + "."
                                 : "Authorize rejected: " + PostRejection + "."
                         );
@@ -595,6 +604,7 @@ namespace OpenGate.Authentication
                         // Refuse with the actual cause named: a broken or
                         // locked configuration must never be reported as a
                         // wrong owner secret.
+
                         return Results.Content(
                             AuthorizationPage(
                                 "<h1>Authorization failed</h1>"
@@ -607,6 +617,7 @@ namespace OpenGate.Authentication
                     }
                     // Counted atomically before secret validation, so
                     // parallel guesses cannot race past the limit.
+
                     if (!Service.TryRegisterAuthorizeAttempt(ClientID))
                     {
                         return Results.Content(
@@ -640,6 +651,7 @@ namespace OpenGate.Authentication
                             // as a registered client alongside any
                             // previously approved clients; outstanding
                             // authorization codes are cleared.
+
                             if (!Service.ActivatePendingClient(ClientID))
                             {
                                 return Results.Content(
@@ -660,6 +672,7 @@ namespace OpenGate.Authentication
                             // Legacy persisted client re-approved by the
                             // owner: establish method and grants explicitly
                             // instead of inheriting an unknown default.
+
                             if (!Service.ActivateLegacyClient(ClientID))
                             {
                                 return Results.Content(
@@ -707,20 +720,20 @@ namespace OpenGate.Authentication
                     Service.Codes[Code] = new PendingCode
                     {
                         ClientID = ClientID,
-                        RedirectUri = RedirectUri,
+                        RedirectURI = RedirectURI,
                         CodeChallenge = CodeChallengeValue,
                         Scope = Form["scope"].ToString(),
                         Nonce = Form["nonce"].ToString(),
                         ExpiresAt = DateTime.UtcNow.AddMinutes(AuthorizationCodeLifetimeMinutes),
                     };
-                    string Separator = RedirectUri.Contains('?') ? "&" : "?";
+                    string Separator = RedirectURI.Contains('?') ? "&" : "?";
                     string Location =
-                        RedirectUri
+                        RedirectURI
                         + Separator
                         + "code="
                         + Uri.EscapeDataString(Code)
                         + "&iss="
-                        + Uri.EscapeDataString(GetPublicBaseUrl(Context))
+                        + Uri.EscapeDataString(GetPublicBaseURL(Context))
                         + (State.Length > 0 ? "&state=" + Uri.EscapeDataString(State) : string.Empty);
                     return Results.Redirect(Location);
                 }

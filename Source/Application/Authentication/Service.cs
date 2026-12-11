@@ -22,109 +22,78 @@ namespace OpenGate.Authentication
     // authorize flow), and Token.cs (token grants). Loopback requests
     // are not gated here; the machine-local trust boundary is enforced
     // in Main's middleware.
+
     internal sealed partial class Service
     {
         private sealed class PendingCode
         {
             internal required string ClientID { get; init; }
-
-            internal required string RedirectUri { get; init; }
-
+            internal required string RedirectURI { get; init; }
             internal string? CodeChallenge { get; init; }
-
             internal string? Scope { get; init; }
-
             internal string? Nonce { get; init; }
-
             internal DateTime ExpiresAt { get; init; }
         }
 
         private readonly ConcurrentDictionary<string, PendingCode> Codes = new();
-
         private readonly ConcurrentDictionary<string, string> ClientSecretHashes = new();
-
-        private readonly ConcurrentDictionary<string, string[]> ClientRedirectUris = new();
-
+        private readonly ConcurrentDictionary<string, string[]> ClientRedirectURIs = new();
         private readonly ConcurrentDictionary<string, string> ClientAuthMethods = new();
-
         private readonly ConcurrentDictionary<string, string[]> ClientGrantTypes = new();
 
         // The single pending (not yet owner-approved) registration. It
         // has no MCP access until a successful browser authorization
         // activates it; mirrors the persisted Pending* config fields.
+
         private string? PendingClientID;
-
         private string? PendingClientSecretHash;
-
-        private string[] PendingRedirectUris = [];
-
+        private string[] PendingRedirectURIs = [];
         private string? PendingAuthMethod;
-
         private string[] PendingGrantTypes = [];
-
         private string? PendingScope;
-
         private readonly Dictionary<string, int> CodeVerificationFailures = new();
-
         private readonly object CodeVerificationFailureLock = new();
-
         private const int MaxFailedAuthorizeAttempts = 5;
-
         private const int FailedAuthorizeWindowSeconds = 60;
 
         private readonly Dictionary<string, Queue<DateTime>> FailedAuthorizeAttemptsByClient =
             new();
 
         private readonly Queue<DateTime> GlobalFailedAuthorizeAttempts = new();
-
         private readonly Queue<DateTime> RegisterAttempts = new();
-
         private const int MaxGlobalFailedAuthorizeAttempts = 20;
-
         private const int MaxRegisterAttemptsPerMinute = 30;
-
         private readonly object AuthorizeAttemptLock = new();
-
         internal readonly object TokenIssuanceLock = new();
-
         internal const string McpPath = "/mcp";
-
         internal const string ReadScope = "mcp:read";
 
         // Write access is a separate scope: tokens granted only
         // mcp:read can read but never invoke Edit-File remotely.
+
         internal const string WriteScope = "mcp:write";
-
         internal const string GrantedScopeItemKey = "OpenGateGrantedScope";
-
         internal const string TrustedLoopbackItemKey = "OpenGateTrustedLoopback";
-
         internal const string OpenIDScope = "openid";
 
         // Stable subject identifier returned by userinfo and id_tokens:
         // this gateway has exactly one principal (the owner who approves
         // clients in the browser), so the subject is constant.
+
         internal const string OwnerSubject = "open-gate-owner";
-
         private const int IDTokenLifetimeSeconds = 3600;
-
         private static readonly object SigningKeyLock = new();
-
         private static RSA? CachedSigningKey;
-
         private static string? CachedSigningKeyID;
-
         private const int TokenLifetimeSeconds = 31536000;
-
         private const int AuthorizationCodeLifetimeMinutes = 10;
-
         private const int PreviousTokenGraceMinutes = 10;
 
         // Plaintext owner secret known for this session only (generated
         // at tunnel start or supplied via OPEN_GATE_ACCESS_SECRET). Never
         // persisted: only its SHA-256 hash is stored in configuration.
-        private static volatile string? SessionOwnerSecret;
 
+        private static volatile string? SessionOwnerSecret;
         private static volatile bool OwnerSecretHashKnown;
 
         private static string HashSecret(string Secret)
@@ -144,16 +113,17 @@ namespace OpenGate.Authentication
         // codes, verification-failure counters, and all in-memory
         // caches are cleared together so no warm-cache path can
         // resurrect a revoked client through a still-live code.
+
         private void ClearAllClientState()
         {
             Codes.Clear();
             ClientSecretHashes.Clear();
-            ClientRedirectUris.Clear();
+            ClientRedirectURIs.Clear();
             ClientAuthMethods.Clear();
             ClientGrantTypes.Clear();
             PendingClientID = null;
             PendingClientSecretHash = null;
-            PendingRedirectUris = [];
+            PendingRedirectURIs = [];
             PendingAuthMethod = null;
             PendingGrantTypes = [];
             PendingScope = null;
@@ -172,13 +142,13 @@ namespace OpenGate.Authentication
         {
             Auth.RegisteredClientID = null;
             Auth.RegisteredClientSecretHash = null;
-            Auth.RegisteredRedirectUris = [];
+            Auth.RegisteredRedirectURIs = [];
             Auth.RegisteredAuthMethod = null;
             Auth.RegisteredGrantTypes = [];
             Auth.RegisteredScope = null;
             Auth.PendingClientID = null;
             Auth.PendingClientSecretHash = null;
-            Auth.PendingRedirectUris = [];
+            Auth.PendingRedirectURIs = [];
             Auth.PendingAuthMethod = null;
             Auth.PendingGrantTypes = [];
             Auth.PendingScope = null;
@@ -239,6 +209,7 @@ namespace OpenGate.Authentication
                 {
                     // Hash already matches: seed the encrypted copy only
                     // when missing or stale (single write, only if needed).
+
                     PersistEncryptedSecret(EnvSecret);
                 }
                 return (EnvHash, null);
@@ -255,6 +226,7 @@ namespace OpenGate.Authentication
                 // DPAPI-encrypted copy when present, so the footer can
                 // show the secret on every launch. The decrypted value
                 // is trusted only if its hash matches the stored hash.
+
                 string? Decrypted = UnprotectSecret(
                     Existing.Settings.Auth.OwnerSecretEncrypted
                 );
@@ -312,6 +284,7 @@ namespace OpenGate.Authentication
         // when only the persisted hash is available (secret generated
         // in a previous session); the plaintext is never recoverable
         // from the hash.
+
         internal static string? OwnerSecretDisplay()
         {
             if (!string.IsNullOrEmpty(SessionOwnerSecret))
@@ -327,6 +300,7 @@ namespace OpenGate.Authentication
         // True when a persisted owner-secret hash is known to exist (even
         // if its plaintext is not known this session), so the footer can
         // distinguish "set in a previous session" from "not set yet".
+
         internal static bool HasPersistedOwnerSecret => OwnerSecretHashKnown;
 
         internal bool ValidateOwnerSecret(string? SubmittedSecret)
@@ -351,6 +325,7 @@ namespace OpenGate.Authentication
                     // The caller just proved knowledge of the secret:
                     // remember it for the session and seed the encrypted
                     // copy so future launches can display it too.
+
                     SessionOwnerSecret = SubmittedSecret;
                     PersistEncryptedSecret(SubmittedSecret);
                 }
@@ -408,6 +383,7 @@ namespace OpenGate.Authentication
             // timestamped tokens. Absence of a timestamp is never proof
             // a token is unexpired, and impossible timestamps (zero,
             // negative, or far-future) fail closed as expired.
+
             bool CurrentExpired =
                 !Auth.AccessTokenIssuedAtUnixSeconds.HasValue
                 || Auth.AccessTokenIssuedAtUnixSeconds.Value <= 0
@@ -422,6 +398,7 @@ namespace OpenGate.Authentication
             // see a valid in-flight token suddenly rejected — but grace
             // must never revive a token whose own lifetime has elapsed
             // (or whose issuance time is missing/implausible).
+
             bool PreviousExpired =
                 !Auth.PreviousAccessTokenIssuedAtUnixSeconds.HasValue
                 || Auth.PreviousAccessTokenIssuedAtUnixSeconds.Value <= 0
@@ -441,6 +418,7 @@ namespace OpenGate.Authentication
             // a new client never locks out an existing connector. The
             // mirrored latest client is decided by the legacy fields
             // above (its record duplicates them), so it is skipped here.
+
             if (Auth.Clients != null)
             {
                 foreach (ClientRecord Record in Auth.Clients)
@@ -461,6 +439,7 @@ namespace OpenGate.Authentication
         // Scope granted to a currently valid access token (flat mirror
         // or per-client record), for scope-gated endpoints such as
         // userinfo. False when the token is invalid or expired.
+
         internal bool TryGetTokenGrantedScope(string? Token, out string GrantedScope)
         {
             GrantedScope = string.Empty;
@@ -527,10 +506,12 @@ namespace OpenGate.Authentication
         // set registered for this client. Clients registered before
         // scope persistence fall back to the server-supported set; an
         // empty request means the default ReadScope.
+
         internal bool IsScopeRegistered(string ClientID, string? RequestedScope)
         {
             // OAuth scopes are space-delimited, but tolerate comma
             // separators too: some clients join them for transport.
+
             string[] Requested = string.IsNullOrWhiteSpace(RequestedScope)
                 ? [ReadScope]
                 : RequestedScope.Split(
@@ -601,6 +582,7 @@ namespace OpenGate.Authentication
             // rejecting them broke real clients whose authorize
             // requests include them. Scope tokens outside this set
             // still require the stored registration scope to contain them.
+
             Allowed = Allowed
                 .Union([
                     ReadScope,
@@ -672,6 +654,7 @@ namespace OpenGate.Authentication
                 // Dynamic registry: upsert this client's own record so
                 // other approved clients keep working tokens. The flat
                 // fields mirror this client as the most recent.
+
                 Settings.Auth.Clients ??= [];
                 ClientRecord? Record = Settings.Auth.Clients.FirstOrDefault(Entry =>
                     Entry != null
@@ -694,6 +677,7 @@ namespace OpenGate.Authentication
                     // (or retries with the pre-rotation refresh token)
                     // must not be locked out with invalid_grant and
                     // forced into a full reconnect.
+
                     Record.PreviousAccessTokenHash = Record.AccessTokenHash;
                     Record.PreviousAccessTokenIssuedAtUnixSeconds =
                         Record.AccessTokenIssuedAtUnixSeconds;
@@ -714,6 +698,7 @@ namespace OpenGate.Authentication
                         // previous pair, never the outgoing mirror
                         // client's pair (which would let the new mirror
                         // refresh with the old mirror's token).
+
                         Settings.Auth.PreviousAccessTokenHash = Record.PreviousAccessTokenHash;
                         Settings.Auth.PreviousAccessTokenIssuedAtUnixSeconds =
                             Record.PreviousAccessTokenIssuedAtUnixSeconds;
@@ -727,6 +712,7 @@ namespace OpenGate.Authentication
                 // preserved untouched, so a replayed token cannot extend
                 // its own lineage — it dies at the original deadline
                 // and the displaced current pair is dropped.
+
                 Settings.Auth.ClientID = ClientID;
                 Settings.Auth.GrantedScope = GrantedScope;
                 Settings.Auth.AccessTokenHash = NewAccessHash;
@@ -739,8 +725,8 @@ namespace OpenGate.Authentication
                 if (string.Equals(Settings.Auth.RegisteredClientID, ClientID, StringComparison.Ordinal))
                 {
                     Record.ClientSecretHash = Settings.Auth.RegisteredClientSecretHash;
-                    Record.RedirectUris = Settings.Auth.RegisteredRedirectUris != null
-                        ? [.. Settings.Auth.RegisteredRedirectUris]
+                    Record.RedirectURIs = Settings.Auth.RegisteredRedirectURIs != null
+                        ? [.. Settings.Auth.RegisteredRedirectURIs]
                         : [];
                     Record.AuthMethod = Settings.Auth.RegisteredAuthMethod;
                     Record.GrantTypes = Settings.Auth.RegisteredGrantTypes != null
@@ -748,6 +734,7 @@ namespace OpenGate.Authentication
                         : [];
                 }
                 // Prune records whose pair and grace have both expired.
+
                 Settings.Auth.Clients.RemoveAll(Entry =>
                     Entry != null
                     && Entry.AccessTokenIssuedAtUnixSeconds.HasValue
@@ -763,6 +750,7 @@ namespace OpenGate.Authentication
                 // The tokens were minted but cannot be validated after
                 // persistence failed; callers must not return them. The
                 // previously persisted pair remains untouched and valid.
+
                 App.Error(
                     "OAuth tokens could not be persisted: "
                     + (Issued.ErrorMessage ?? Issued.Status.ToString())
@@ -793,6 +781,7 @@ namespace OpenGate.Authentication
         // then Auth.OwnerEmail). Returned by userinfo and id_tokens so
         // clients such as ChatGPT can fetch it for authorization domain
         // claiming; never invented when unset.
+
         internal static string? ResolveOwnerEmail()
         {
             string? EnvEmail = Environment.GetEnvironmentVariable("OPEN_GATE_OWNER_EMAIL")?.Trim();
@@ -903,7 +892,7 @@ namespace OpenGate.Authentication
             return (CachedSigningKeyID, Parameters.Modulus, Parameters.Exponent);
         }
 
-        private static string Base64UrlEncode(byte[] Bytes)
+        private static string Base64URLEncode(byte[] Bytes)
         {
             return Convert.ToBase64String(Bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
         }
@@ -941,15 +930,15 @@ namespace OpenGate.Authentication
                 Claims["email_verified"] = true;
             }
             string SigningInput =
-                Base64UrlEncode(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(Header)))
+                Base64URLEncode(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(Header)))
                 + "."
-                + Base64UrlEncode(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(Claims)));
+                + Base64URLEncode(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(Claims)));
             byte[] Signature = Key.SignData(
                 Encoding.ASCII.GetBytes(SigningInput),
                 HashAlgorithmName.SHA256,
                 RSASignaturePadding.Pkcs1
             );
-            return SigningInput + "." + Base64UrlEncode(Signature);
+            return SigningInput + "." + Base64URLEncode(Signature);
         }
 
         private bool ValidateClientSecret(string? ClientID, string? ClientSecret)
@@ -966,6 +955,7 @@ namespace OpenGate.Authentication
                 // Fall back to the persisted registration (survives
                 // server restarts) before giving up: first the mirrored
                 // latest client, then any dynamic-registry client.
+
                 SettingsLoadResult Loaded = SettingsLoader.LoadExistingDetailed();
                 if (
                     Loaded.IsUsable
@@ -1011,9 +1001,9 @@ namespace OpenGate.Authentication
 
         internal string? ResolveRegisteredAuthMethod(string ClientID)
         {
-            if (TryResolveCimdClient(ClientID, out Metadata? CimDInfo))
+            if (TryResolveCIMDClient(ClientID, out Metadata? CIMDInfo))
             {
-                return CimDInfo!.AuthMethod;
+                return CIMDInfo!.AuthMethod;
             }
             if (ClientAuthMethods.TryGetValue(ClientID, out string? Method))
             {
@@ -1034,6 +1024,7 @@ namespace OpenGate.Authentication
                 // never silently downgraded to public. The browser
                 // authorization flow re-establishes the method explicitly
                 // (ActivateLegacyClient) with owner approval.
+
                 string? Resolved = Loaded.Settings.Auth.RegisteredAuthMethod;
                 if (Resolved != null)
                 {
@@ -1060,6 +1051,7 @@ namespace OpenGate.Authentication
         // secret via their registered method (Basic or POST, never both);
         // public (none) clients must present their client_id and no
         // secret at all.
+
         internal bool AuthenticateClient(
             string ExpectedClientID,
             string? BasicId,
@@ -1078,6 +1070,7 @@ namespace OpenGate.Authentication
             {
                 // Unknown or revoked client, or a legacy registration
                 // whose method was never established: fail closed.
+
                 return false;
             }
             bool HasBasic = BasicId != null;
@@ -1100,14 +1093,14 @@ namespace OpenGate.Authentication
                     return false;
                 }
                 if (
-                    !TryResolveCimdClient(ExpectedClientID, out Metadata? CimDInfo)
-                    || CimDInfo == null
+                    !TryResolveCIMDClient(ExpectedClientID, out Metadata? CIMDInfo)
+                    || CIMDInfo == null
                 )
                 {
                     return false;
                 }
-                return VerifyCimdClientAssertion(
-                    CimDInfo,
+                return VerifyCIMDClientAssertion(
+                    CIMDInfo,
                     ClientAssertion,
                     ClientAssertionType,
                     AssertionAudience ?? string.Empty,
@@ -1151,10 +1144,11 @@ namespace OpenGate.Authentication
         // A pending registration has no MCP access and does not disturb
         // the currently active client until the owner approves it in
         // the browser authorization flow (PersistActivation).
+
         internal bool PersistPendingRegistration(
             string ClientID,
             string SecretHash,
-            List<string> RedirectUris,
+            List<string> RedirectURIs,
             string AuthMethod,
             List<string> GrantTypes,
             string Scope
@@ -1164,7 +1158,7 @@ namespace OpenGate.Authentication
             {
                 Settings.Auth.PendingClientID = ClientID;
                 Settings.Auth.PendingClientSecretHash = SecretHash;
-                Settings.Auth.PendingRedirectUris = [.. RedirectUris];
+                Settings.Auth.PendingRedirectURIs = [.. RedirectURIs];
                 Settings.Auth.PendingAuthMethod = AuthMethod;
                 Settings.Auth.PendingGrantTypes = [.. GrantTypes];
                 Settings.Auth.PendingScope = Scope;
@@ -1188,10 +1182,11 @@ namespace OpenGate.Authentication
         // activating a new client never revokes them; only an owner
         // secret rotation clears every client. In-memory mirror state
         // is swapped by the caller only after this succeeds.
+
         internal bool PersistActivation(
             string ClientID,
             string SecretHash,
-            List<string> RedirectUris,
+            List<string> RedirectURIs,
             string AuthMethod,
             List<string> GrantTypes,
             string Scope
@@ -1201,13 +1196,13 @@ namespace OpenGate.Authentication
             {
                 Settings.Auth.RegisteredClientID = ClientID;
                 Settings.Auth.RegisteredClientSecretHash = SecretHash;
-                Settings.Auth.RegisteredRedirectUris = [.. RedirectUris];
+                Settings.Auth.RegisteredRedirectURIs = [.. RedirectURIs];
                 Settings.Auth.RegisteredAuthMethod = AuthMethod;
                 Settings.Auth.RegisteredGrantTypes = [.. GrantTypes];
                 Settings.Auth.RegisteredScope = Scope;
                 Settings.Auth.PendingClientID = null;
                 Settings.Auth.PendingClientSecretHash = null;
-                Settings.Auth.PendingRedirectUris = [];
+                Settings.Auth.PendingRedirectURIs = [];
                 Settings.Auth.PendingAuthMethod = null;
                 Settings.Auth.PendingGrantTypes = [];
                 Settings.Auth.PendingScope = null;
@@ -1229,7 +1224,7 @@ namespace OpenGate.Authentication
                     Settings.Auth.Clients.Add(Record);
                 }
                 Record.ClientSecretHash = SecretHash;
-                Record.RedirectUris = [.. RedirectUris];
+                Record.RedirectURIs = [.. RedirectURIs];
                 Record.AuthMethod = AuthMethod;
                 Record.GrantTypes = [.. GrantTypes];
             });
@@ -1247,6 +1242,7 @@ namespace OpenGate.Authentication
         // Re-seeds the in-memory registration dictionaries from the
         // persisted single-client registration (used to roll back a
         // failed registration replacement).
+
         internal void RestorePersistedRegistration()
         {
             SettingsLoadResult Loaded = SettingsLoader.LoadExistingDetailed();
@@ -1262,9 +1258,9 @@ namespace OpenGate.Authentication
             {
                 ClientSecretHashes[PersistedId] = Loaded.Settings.Auth.RegisteredClientSecretHash;
             }
-            if (Loaded.Settings.Auth.RegisteredRedirectUris != null)
+            if (Loaded.Settings.Auth.RegisteredRedirectURIs != null)
             {
-                ClientRedirectUris[PersistedId] = [.. Loaded.Settings.Auth.RegisteredRedirectUris];
+                ClientRedirectURIs[PersistedId] = [.. Loaded.Settings.Auth.RegisteredRedirectURIs];
             }
             if (!string.IsNullOrEmpty(Loaded.Settings.Auth.RegisteredAuthMethod))
             {
@@ -1290,9 +1286,9 @@ namespace OpenGate.Authentication
             {
                 PendingClientID = Loaded.Settings.Auth.PendingClientID;
                 PendingClientSecretHash = Loaded.Settings.Auth.PendingClientSecretHash;
-                PendingRedirectUris =
-                    Loaded.Settings.Auth.PendingRedirectUris != null
-                        ? [.. Loaded.Settings.Auth.PendingRedirectUris]
+                PendingRedirectURIs =
+                    Loaded.Settings.Auth.PendingRedirectURIs != null
+                        ? [.. Loaded.Settings.Auth.PendingRedirectURIs]
                         : [];
                 PendingAuthMethod = Loaded.Settings.Auth.PendingAuthMethod;
                 PendingGrantTypes =
@@ -1305,9 +1301,9 @@ namespace OpenGate.Authentication
 
         internal string[]? ResolveRegisteredGrants(string ClientID)
         {
-            if (TryResolveCimdClient(ClientID, out Metadata? CimDInfo))
+            if (TryResolveCIMDClient(ClientID, out Metadata? CIMDInfo))
             {
-                return CimDInfo!.GrantTypes;
+                return CIMDInfo!.GrantTypes;
             }
             if (ClientGrantTypes.TryGetValue(ClientID, out string[]? Grants))
             {
@@ -1360,6 +1356,7 @@ namespace OpenGate.Authentication
         // swaps the in-memory mirrors for this client and clears
         // outstanding authorization codes.
         // Caller must hold TokenIssuanceLock.
+
         internal bool ActivatePendingClient(string ClientID)
         {
             if (
@@ -1374,7 +1371,7 @@ namespace OpenGate.Authentication
                 !PersistActivation(
                     ClientID,
                     PendingClientSecretHash,
-                    [.. PendingRedirectUris],
+                    [.. PendingRedirectURIs],
                     PendingAuthMethod,
                     [.. PendingGrantTypes],
                     PendingScope ?? ReadScope
@@ -1384,12 +1381,12 @@ namespace OpenGate.Authentication
                 return false;
             }
             ClientSecretHashes[ClientID] = PendingClientSecretHash;
-            ClientRedirectUris[ClientID] = PendingRedirectUris;
+            ClientRedirectURIs[ClientID] = PendingRedirectURIs;
             ClientAuthMethods[ClientID] = PendingAuthMethod;
             ClientGrantTypes[ClientID] = PendingGrantTypes;
             PendingClientID = null;
             PendingClientSecretHash = null;
-            PendingRedirectUris = [];
+            PendingRedirectURIs = [];
             PendingAuthMethod = null;
             PendingGrantTypes = [];
             PendingScope = null;
@@ -1402,12 +1399,14 @@ namespace OpenGate.Authentication
         // approves it again in the browser. Tokens are preserved (the
         // same client continues); token expiry migration still applies
         // through the refresh grant.
+
         internal bool ActivateLegacyClient(string ClientID)
         {
             // A legacy registration with a stored client secret was a
             // confidential client: reactivation must not silently
             // downgrade it to a public client (auth method "none"),
             // which would discard the secret requirement entirely.
+
             string LegacyMethod = "none";
             SettingsUpdateResult Updated = SettingsLoader.UpdateSettings(Settings =>
             {
@@ -1439,21 +1438,21 @@ namespace OpenGate.Authentication
             return true;
         }
 
-        private bool TryGetRegisteredRedirectUris(string ClientID, out string[]? RedirectUris)
+        private bool TryGetRegisteredRedirectURIs(string ClientID, out string[]? RedirectURIs)
         {
-            if (TryResolveCimdClient(ClientID, out Metadata? CimDInfo))
+            if (TryResolveCIMDClient(ClientID, out Metadata? CIMDInfo))
             {
-                RedirectUris = CimDInfo!.RedirectUris;
+                RedirectURIs = CIMDInfo!.RedirectURIs;
                 return true;
             }
-            if (ClientRedirectUris.TryGetValue(ClientID, out RedirectUris))
+            if (ClientRedirectURIs.TryGetValue(ClientID, out RedirectURIs))
             {
                 return true;
             }
             EnsurePendingLoaded();
             if (PendingClientID == ClientID)
             {
-                RedirectUris = PendingRedirectUris;
+                RedirectURIs = PendingRedirectURIs;
                 return true;
             }
             SettingsLoadResult Loaded = SettingsLoader.LoadExistingDetailed();
@@ -1464,11 +1463,11 @@ namespace OpenGate.Authentication
                     ClientID,
                     StringComparison.Ordinal
                 )
-                && Loaded.Settings.Auth.RegisteredRedirectUris != null
+                && Loaded.Settings.Auth.RegisteredRedirectURIs != null
             )
             {
-                RedirectUris = [.. Loaded.Settings.Auth.RegisteredRedirectUris];
-                ClientRedirectUris[ClientID] = RedirectUris;
+                RedirectURIs = [.. Loaded.Settings.Auth.RegisteredRedirectURIs];
+                ClientRedirectURIs[ClientID] = RedirectURIs;
                 if (!string.IsNullOrEmpty(Loaded.Settings.Auth.RegisteredClientSecretHash))
                 {
                     ClientSecretHashes.TryAdd(
@@ -1492,18 +1491,18 @@ namespace OpenGate.Authentication
                     ClientID,
                     StringComparison.Ordinal
                 )
-                && Loaded.Settings.Auth.PendingRedirectUris != null
+                && Loaded.Settings.Auth.PendingRedirectURIs != null
             )
             {
                 PendingClientID = ClientID;
                 PendingClientSecretHash = Loaded.Settings.Auth.PendingClientSecretHash;
-                PendingRedirectUris = [.. Loaded.Settings.Auth.PendingRedirectUris];
+                PendingRedirectURIs = [.. Loaded.Settings.Auth.PendingRedirectURIs];
                 PendingAuthMethod = Loaded.Settings.Auth.PendingAuthMethod;
                 PendingGrantTypes =
                     Loaded.Settings.Auth.PendingGrantTypes != null
                         ? [.. Loaded.Settings.Auth.PendingGrantTypes]
                         : [];
-                RedirectUris = PendingRedirectUris;
+                RedirectURIs = PendingRedirectURIs;
                 return true;
             }
             if (Loaded.IsUsable && Loaded.Settings!.Auth.Clients != null)
@@ -1511,10 +1510,10 @@ namespace OpenGate.Authentication
                 ClientRecord? Record = Loaded.Settings.Auth.Clients.FirstOrDefault(Entry =>
                     string.Equals(Entry.ClientID, ClientID, StringComparison.Ordinal)
                 );
-                if (Record?.RedirectUris != null)
+                if (Record?.RedirectURIs != null)
                 {
-                    RedirectUris = [.. Record.RedirectUris];
-                    ClientRedirectUris[ClientID] = RedirectUris;
+                    RedirectURIs = [.. Record.RedirectURIs];
+                    ClientRedirectURIs[ClientID] = RedirectURIs;
                     if (!string.IsNullOrEmpty(Record.ClientSecretHash))
                     {
                         ClientSecretHashes.TryAdd(ClientID, Record.ClientSecretHash);
@@ -1530,14 +1529,14 @@ namespace OpenGate.Authentication
                     return true;
                 }
             }
-            RedirectUris = null;
+            RedirectURIs = null;
             return false;
         }
 
-        internal bool IsRedirectUriRegistered(string ClientID, string RedirectUri)
+        internal bool IsRedirectURIRegistered(string ClientID, string RedirectURI)
         {
-            return TryGetRegisteredRedirectUris(ClientID, out string[]? Registered)
-                && Registered!.Any(Entry => RedirectMatches(Entry, RedirectUri));
+            return TryGetRegisteredRedirectURIs(ClientID, out string[]? Registered)
+                && Registered!.Any(Entry => RedirectMatches(Entry, RedirectURI));
         }
 
         private static bool RedirectMatches(string Registered, string Submitted)
@@ -1548,33 +1547,34 @@ namespace OpenGate.Authentication
             }
             // RFC 8252 loopback agility: http loopback redirect URIs may
             // vary the port; scheme, host, path, and query must still match.
+
             if (
-                !Uri.TryCreate(Registered, UriKind.Absolute, out Uri? RegisteredUri)
-                || !Uri.TryCreate(Submitted, UriKind.Absolute, out Uri? SubmittedUri)
+                !Uri.TryCreate(Registered, UriKind.Absolute, out Uri? RegisteredURI)
+                || !Uri.TryCreate(Submitted, UriKind.Absolute, out Uri? SubmittedURI)
             )
             {
                 return false;
             }
             if (
-                !string.Equals(RegisteredUri.Scheme, "http", StringComparison.OrdinalIgnoreCase)
-                || !string.Equals(SubmittedUri.Scheme, "http", StringComparison.OrdinalIgnoreCase)
-                || !IsLoopbackHost(RegisteredUri.Host)
-                || !IsLoopbackHost(SubmittedUri.Host)
+                !string.Equals(RegisteredURI.Scheme, "http", StringComparison.OrdinalIgnoreCase)
+                || !string.Equals(SubmittedURI.Scheme, "http", StringComparison.OrdinalIgnoreCase)
+                || !IsLoopbackHost(RegisteredURI.Host)
+                || !IsLoopbackHost(SubmittedURI.Host)
             )
             {
                 return false;
             }
             return string.Equals(
-                    RegisteredUri.Host,
-                    SubmittedUri.Host,
+                    RegisteredURI.Host,
+                    SubmittedURI.Host,
                     StringComparison.OrdinalIgnoreCase
                 )
                 && string.Equals(
-                    RegisteredUri.AbsolutePath,
-                    SubmittedUri.AbsolutePath,
+                    RegisteredURI.AbsolutePath,
+                    SubmittedURI.AbsolutePath,
                     StringComparison.Ordinal
                 )
-                && string.Equals(RegisteredUri.Query, SubmittedUri.Query, StringComparison.Ordinal);
+                && string.Equals(RegisteredURI.Query, SubmittedURI.Query, StringComparison.Ordinal);
         }
 
         private static bool IsLoopbackHost(string Host)
@@ -1585,6 +1585,7 @@ namespace OpenGate.Authentication
         // Counts failed PKCE verifications per authorization code and
         // burns the code after repeated failures, so a stolen code
         // cannot be probed at the token endpoint without limit.
+
         private const int MaxCodeVerificationFailures = 3;
 
         internal void RecordCodeVerificationFailure(string Code)
@@ -1618,6 +1619,7 @@ namespace OpenGate.Authentication
         // pending clients cannot lock out legitimate approvals).
         // Counting happens before secret validation, so parallel
         // guesses cannot all pass a check-then-record race.
+
         internal bool TryRegisterAuthorizeAttempt(string ClientID)
         {
             if (string.IsNullOrEmpty(ClientID))
@@ -1702,6 +1704,7 @@ namespace OpenGate.Authentication
         // Bounds rate-limit storage: expired per-client buckets are
         // dropped during sweeps triggered by new failures, so rotation
         // through many client IDs cannot accumulate state forever.
+
         private void SweepExpiredAuthorizeBuckets()
         {
             if (FailedAuthorizeAttemptsByClient.Count <= 1024)
@@ -1745,6 +1748,7 @@ namespace OpenGate.Authentication
         // the current Windows user) so later launches can display it in
         // the footer without the plaintext ever touching disk. Skips the
         // write when the stored copy already decrypts to the same value.
+
         private static void PersistEncryptedSecret(string Plaintext)
         {
             try
