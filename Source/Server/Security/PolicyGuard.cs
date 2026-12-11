@@ -50,6 +50,7 @@ namespace OpenGate.Server.Security
             "id_ecdsa.bak",
             "*.pem.bak",
             "*.key.bak",
+            "Configuration.json*",
         ];
 
         internal static void EnsureFileAllowed(string FullPath)
@@ -1035,6 +1036,84 @@ namespace OpenGate.Server.Security
             return new InvalidOperationException(
                 "Access to this file is blocked by local permissions."
             );
+        }
+
+        // Conservative BOM-less UTF-16/32 detection for ASCII-dominant
+        // text: every inspected code unit must have zero high bytes and a
+        // printable-or-whitespace low byte. Plain UTF-8/ASCII (no
+        // alternating zeros) and binary data do not match, so callers
+        // keep their UTF-8 default for anything ambiguous.
+        internal static string? DetectBomlessEncoding(ReadOnlySpan<byte> Sample)
+        {
+            ReadOnlySpan<byte> Bounded = Sample.Length > 1024 ? Sample[..1024] : Sample;
+            if (LooksLikeUtf32(Bounded, BigEndian: false))
+            {
+                return "UTF32LE";
+            }
+            if (LooksLikeUtf32(Bounded, BigEndian: true))
+            {
+                return "UTF32BE";
+            }
+            if (LooksLikeUtf16(Bounded, BigEndian: false))
+            {
+                return "UTF16LE";
+            }
+            if (LooksLikeUtf16(Bounded, BigEndian: true))
+            {
+                return "UTF16BE";
+            }
+            return null;
+        }
+
+        private static bool LooksLikeUtf16(ReadOnlySpan<byte> Sample, bool BigEndian)
+        {
+            int Pairs = Sample.Length / 2;
+            if (Pairs < 4)
+            {
+                return false;
+            }
+            for (int I = 0; I < Pairs; I++)
+            {
+                byte First = Sample[I * 2];
+                byte Second = Sample[I * 2 + 1];
+                byte Low = BigEndian ? Second : First;
+                byte High = BigEndian ? First : Second;
+                if (High != 0 || !IsAsciiTextByte(Low))
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        private static bool LooksLikeUtf32(ReadOnlySpan<byte> Sample, bool BigEndian)
+        {
+            int Groups = Sample.Length / 4;
+            if (Groups < 3)
+            {
+                return false;
+            }
+            for (int I = 0; I < Groups; I++)
+            {
+                byte B0 = Sample[I * 4];
+                byte B1 = Sample[I * 4 + 1];
+                byte B2 = Sample[I * 4 + 2];
+                byte B3 = Sample[I * 4 + 3];
+                byte Low = BigEndian ? B3 : B0;
+                bool HighZeroes = BigEndian
+                    ? B0 == 0 && B1 == 0 && B2 == 0
+                    : B1 == 0 && B2 == 0 && B3 == 0;
+                if (!HighZeroes || !IsAsciiTextByte(Low))
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        private static bool IsAsciiTextByte(byte Value)
+        {
+            return (Value >= 0x20 && Value < 0x7F) || Value is 0x09 or 0x0A or 0x0D;
         }
 
         private static bool MatchesPattern(string Value, string Pattern)
