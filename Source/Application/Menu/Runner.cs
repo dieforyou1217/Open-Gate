@@ -12,48 +12,30 @@ namespace OpenGate.Menu
         private readonly record struct MessageSegment(string Text, ConsoleColor? Color);
 
         private static bool UserScrolledDown;
-
         private static readonly List<int> OptionRows = [];
-
         private const ushort KeyEventRecordType = 0x0001;
-
         private const ushort MouseEventRecordType = 0x0002;
-
         private const ushort WindowBufferSizeEventType = 0x0004;
-
         private const uint MouseWheelFlag = 0x0004;
-
         private const uint MouseDoubleClickFlag = 0x0002;
-
         private const uint MouseHorizontalWheelFlag = 0x0008;
 
         // MOUSE_MOVED: a press-and-drag emits move records with the
         // button bit still set; treating them as clicks would toggle
         // every row crossed.
+
         private const uint MouseMovedFlag = 0x0001;
-
         private const uint ShiftPressedControlState = 0x0010;
-
         private const ushort VirtualKeyEscape = 0x1B;
-
         private const ushort VirtualKeyReturn = 0x0D;
-
         private const uint LeftControlPressedState = 0x0008;
-
         private const uint RightControlPressedState = 0x0004;
-
         private const ushort VirtualKeyTab = 0x09;
-
         private const ushort VirtualKeyPageUp = 0x21;
-
         private const ushort VirtualKeyPageDown = 0x22;
-
         private const ushort VirtualKeyEnd = 0x23;
-
         private const ushort VirtualKeyHome = 0x24;
-
         private const ushort VirtualKeyUp = 0x26;
-
         private const ushort VirtualKeyDown = 0x28;
 
         [GeneratedRegex(@"(?<Key>[A-Za-z][A-Za-z0-9]*)\s*=\s*(?<Value>[^,]+)")]
@@ -219,6 +201,7 @@ namespace OpenGate.Menu
             // the title once, then rewrite only the spinner line in place
             // each tick: full-screen redraws every 100 ms flicker and smear.
             // Faults surface through the caller's await, not here.
+
             Painter.EnterFullscreen();
             Painter.SetCursorVisible(IsVisible: false);
             nint InputHandle = GetStdHandle(-10);
@@ -275,6 +258,7 @@ namespace OpenGate.Menu
                     {
                         // Terminal too small or gone; stop animating but let
                         // the caller's await observe the real result.
+
                         break;
                     }
                     if (InputHandleValid)
@@ -282,6 +266,7 @@ namespace OpenGate.Menu
                         // Drain queued input so stale keys/clicks cannot
                         // activate the next menu; Esc is the one key a busy
                         // screen acts on (cancel, when the caller allows it).
+
                         for (int DrainAttempt = 0; DrainAttempt < 64; DrainAttempt++)
                         {
                             InputRecord PendingRecord = default;
@@ -338,6 +323,7 @@ namespace OpenGate.Menu
                     // must not stop at the first non-mouse record —
                     // keys queued behind mouse records would leak into
                     // the following notice/menu.
+
                     for (int DrainAttempt = 0; DrainAttempt < 256; DrainAttempt++)
                     {
                         InputRecord PendingRecord = default;
@@ -432,6 +418,7 @@ namespace OpenGate.Menu
                     if ((Mouse.EventFlags & MouseWheelFlag) != 0)
                     {
                         // Mouse scrolling never moves the selection.
+
                         return false;
                     }
                     if ((Mouse.EventFlags & MouseDoubleClickFlag) != 0)
@@ -460,6 +447,7 @@ namespace OpenGate.Menu
                         // Ctrl+click on the Owner Secret footer line copies
                         // it, like clicking a link: no console text
                         // selection in the fullscreen buffer is needed.
+
                         string? Secret = Service.OwnerSecretDisplay();
                         if (Secret != null && Clipboard.TryCopy(Secret))
                         {
@@ -489,6 +477,7 @@ namespace OpenGate.Menu
                     {
                         // Poll the terminal size so a resize re-renders
                         // immediately; input records are read below.
+
                         int Width = Painter.SafeWindowWidth();
                         int Height = Painter.SafeWindowHeight();
                         if (Width != LastWidth || Height != LastHeight)
@@ -675,6 +664,7 @@ namespace OpenGate.Menu
                 // Breathing room between the banner and the first option
                 // at every window height (replaces the banner's own
                 // trailing blank, so tall windows are unchanged).
+
                 Console.WriteLine();
             }
             WriteOptions(MenuOptions, SelectedIndex);
@@ -706,6 +696,7 @@ namespace OpenGate.Menu
             // Footer rows: hint (0-2) + version/blank (2) + server/tunnel
             // (2) + owner blank+line (2) + diagnostics (0-1) + credits
             // blank+line (2), tiered by the same height gates as Painter.
+
             int WindowHeight = Painter.SafeWindowHeight();
             int FooterLines = WindowHeight < 32 ? 9 : WindowHeight < 34 ? 10 : 11;
             int FixedLines =
@@ -765,6 +756,7 @@ namespace OpenGate.Menu
                 // Re-assert synchronized output, alternate-scroll off, and
                 // mouse reporting every frame so a registration dropped by
                 // the terminal (e.g. on move/resize) self-heals.
+
                 Console.Write("\u001b[?2026h\u001b[?1007l\u001b[?1000h\u001b[?1002h\u001b[?1006h");
             }
             catch (Exception) { }
@@ -866,6 +858,7 @@ namespace OpenGate.Menu
             // Main menu: blanks after Disconnect Server, Disconnect Tunnel, and
             // Configure Tools, keeping each group together and separated.
             // Permissions tools menu: blank after the tool list, before navigation.
+
             return MenuCount == 7
                 && (Option.OptionKey == "2" || Option.OptionKey == "4" || Option.OptionKey == "6");
         }

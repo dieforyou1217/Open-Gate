@@ -34,6 +34,7 @@ namespace OpenGate
             // launch must not spawn a rival server/tunnel (duplicate
             // listeners, tunnel rate-limits). Falls back to a
             // session-scoped mutex if the global namespace is denied.
+
             Mutex SingleInstanceMutex;
             try
             {
@@ -111,6 +112,7 @@ namespace OpenGate
                         // references a stale (dead) tunnel from a
                         // previous run; stopping the tracked active
                         // process covers fresh starts and restarts.
+
                         App.Info("Stopping in-progress tunnel start during shutdown.");
                         _ = Task
                             .WhenAny(
@@ -165,6 +167,7 @@ namespace OpenGate
             // generated secrets are cached for the session; a hash from a
             // previous session is reported as such). Never fatal: a
             // configuration problem must not block application startup.
+
             try
             {
                 OAuth = new Service();
@@ -178,6 +181,7 @@ namespace OpenGate
             {
                 // Refresh liveness (e.g. a tunnel that died on its own) before
                 // every menu display.
+
                 UpdateStatus();
                 switch (
                     Runner
@@ -338,6 +342,7 @@ namespace OpenGate
                 // append/prepend (20), block sensitive (21),
                 // multi-operation (22), hidden/system (25), follow
                 // links (29).
+
                 switch (OptionKey)
                 {
                     case "1":
@@ -516,6 +521,7 @@ namespace OpenGate
                 // origin. The pinned name is resolved (and cached) by
                 // the Tunnel host helper; loopback requests never
                 // trigger resolution.
+
                 bool IsTunnelHost = false;
                 if (!IsLoopbackHost)
                 {
@@ -621,6 +627,7 @@ namespace OpenGate
                         // Graceful stop timed out or threw; dispose forcibly so
                         // ServerHost never lingers non-null over a dead listener
                         // (which would let Start Tunnel target a dead port).
+
                         try
                         {
                             await ServerHost.DisposeAsync();
@@ -653,6 +660,7 @@ namespace OpenGate
                             // stop; keeping it lets Exit / Disconnect
                             // Tunnel retry instead of orphaning a
                             // possibly still-live Funnel process.
+
                             if (TunnelStopped)
                             {
                                 Tunnel = null;
@@ -899,6 +907,7 @@ namespace OpenGate
                         // the Funnel name cannot be resolved (Tailscale
                         // unavailable), only loopback hosts are accepted
                         // until the server is restarted.
+
                         string AllowedHostsValue = "127.0.0.1;localhost;[::1]";
                         string? PinnedFunnelHostName =
                             OpenGate.Tunnel.Host.ResolvePinnedFunnelHostName();
@@ -949,6 +958,7 @@ namespace OpenGate
                         // The tool carries OAuth securitySchemes metadata so
                         // ChatGPT can surface its linking/reconnect UI and
                         // knows which scopes to request.
+
                         MethodInfo ReadFileExecuteMethod = typeof(
                             OpenGate.Tools.ReadFile.Tool
                         ).GetMethod(
@@ -1047,6 +1057,7 @@ namespace OpenGate
                                     // spoof any Host) remains unauthenticated.
                                     // The 401 challenge points at the
                                     // protected-resource metadata for discovery.
+
                                     string? AuthorizationHeader =
                                         Context.Request.Headers.Authorization.ToString();
                                     string? BearerToken =
@@ -1071,6 +1082,7 @@ namespace OpenGate
                                         // it is not surfaced as a footer
                                         // failure. Only a presented-but-invalid
                                         // token is an actionable failure.
+
                                         if (TokenSupplied)
                                         {
                                             Diagnostics.RecordFailure(
@@ -1157,6 +1169,7 @@ namespace OpenGate
                         // this same try after ServerHost assignment, so
                         // StartedHost alone can be null while the host
                         // is live and assigned to ServerHost.
+
                         WebApplication? FailedHost = StartedHost ?? ServerHost;
                         if (FailedHost != null)
                         {
@@ -1245,6 +1258,7 @@ namespace OpenGate
                         // Restarting over a stale tunnel object: stop
                         // it first so its process cannot outlive the
                         // reference replacement below.
+
                         try
                         {
                             await Tunnel.StopAsync();
@@ -1359,6 +1373,7 @@ namespace OpenGate
                             // cancel instead of announcing a tunnel the
                             // user just asked to abort. The catch stops
                             // StartedTunnel via cleanup.
+
                             throw new OperationCanceledException(TunnelCancellation.Token);
                         }
                         if (OAuth != null)
@@ -1547,6 +1562,7 @@ namespace OpenGate
                                 // stale values as effective permissions.
                                 // Returning null closes the menu so the
                                 // invalid-configuration notice is shown.
+
                                 ConfigurationInvalid = true;
                                 return null;
                             }
@@ -1937,6 +1953,7 @@ namespace OpenGate
                                 // stale values as effective permissions.
                                 // Returning null closes the menu so the
                                 // invalid-configuration notice is shown.
+
                                 ConfigurationInvalid = true;
                                 return null;
                             }
@@ -2105,6 +2122,7 @@ namespace OpenGate
                     // Recompute tunnel status (and the console title)
                     // from refreshed liveness without scheduling
                     // another refresh the way UpdateStatus would.
+
                     TunnelStatus =
                         Tunnel != null && Tunnel.IsRunning
                             ? new Status(

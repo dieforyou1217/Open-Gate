@@ -14,6 +14,7 @@ namespace OpenGate.Display
     {
         // Screen row of the Owner Secret footer line from the most
         // recent render, so Runner can hit-test Ctrl+clicks on it.
+
         internal static int OwnerSecretRow { get; private set; } = -1;
 
         internal static void SetCursorVisible(bool IsVisible)
@@ -79,6 +80,7 @@ namespace OpenGate.Display
             // the Owner Secret and Diagnostics lines) needs ~36 rows.
             // Below that, keep the banner but compress only the blank
             // spacer lines so nothing is clipped off the top.
+
             return SafeWindowHeight() < 36;
         }
 
@@ -121,7 +123,6 @@ namespace OpenGate.Display
         }
 
         private static uint? OriginalInputMode;
-
         private const uint EnableMouseInput = 0x0010;
 
         internal static void EnterFullscreen()
@@ -133,6 +134,7 @@ namespace OpenGate.Display
                 // Up/Down arrow keys in the alternate screen; reporting on
                 // suppresses that fallback (wheel arrives as mouse reports,
                 // which the menu loop ignores).
+
                 Console.Write(
                     "\u001b[?1049h\u001b[?1007l\u001b[?1000h\u001b[?1002h\u001b[?1006h"
                 );
@@ -189,11 +191,8 @@ namespace OpenGate.Display
         }
 
         private static nint BigIcon;
-
         private static nint SmallIcon;
-
         private static bool AppUserModelIDSet;
-
         private static bool AppUserModelIDAttempted;
 
         internal static void SetConsoleIcon()
@@ -249,6 +248,7 @@ namespace OpenGate.Display
             // given console window does not change between fullscreen
             // entries, so retrying only re-acquires (and leaks) another
             // store reference.
+
             AppUserModelIDAttempted = true;
             try
             {
@@ -300,6 +300,7 @@ namespace OpenGate.Display
                     // attempted-once bound in SetAppUserModelID keeps
                     // any residual reference to at most one per process
                     // instead of one per fullscreen entry.
+
 #pragma warning disable SYSLIB1099
                     try
                     {
@@ -492,6 +493,7 @@ namespace OpenGate.Display
         {
             // In short windows the hint line is the first chrome to give
             // up its row so the banner art and requested spacings fit.
+
             if (SafeWindowHeight() < 32)
             {
                 return;
@@ -581,6 +583,7 @@ namespace OpenGate.Display
 
         // Keep footer lines within the console width without splitting
         // the trailing correlation reference of a diagnostics entry.
+
         private static string TruncateFooterLine(string Text, int MaxLength)
         {
             if (Text.Length <= MaxLength)

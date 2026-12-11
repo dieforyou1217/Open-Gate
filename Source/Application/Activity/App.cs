@@ -51,6 +51,7 @@ namespace OpenGate.Activity
         // controls except tab) so message content — which can include
         // client/server-influenced error text — cannot spoof terminal
         // output when displayed.
+
         internal static string SanitizeTerminalText(string Text)
         {
             char[] Chars = Text.ToCharArray();

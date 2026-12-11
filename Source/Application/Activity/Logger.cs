@@ -28,6 +28,7 @@ namespace OpenGate.Activity
             {
                 // LogLevel.None (6) is numerically above Critical, so a
                 // plain >= check would wrongly report it enabled.
+
                 return LogLevel is not LogLevel.None
                     && LogLevel >= LogLevel.Information;
             }
@@ -83,27 +84,22 @@ namespace OpenGate.Activity
     // a client-visible internal error to the matching activity entry.
     // Nothing is persisted; entries carry error summaries only, never
     // file contents, tokens, or secrets.
+
     internal static class Diagnostics
     {
         private static readonly Lock SyncRoot = new();
-
-        private static DateTime? LastSuccessUtc;
-
+        private static DateTime? LastSuccessUTC;
         private static string? LastSuccessSummary;
-
-        private static DateTime? LastFailureUtc;
-
+        private static DateTime? LastFailureUTC;
         private static string? LastFailureCategory;
-
         private static string? LastFailureSummary;
-
         private static string? LastFailureReference;
 
         internal static void RecordSuccess(string Summary)
         {
             lock (SyncRoot)
             {
-                LastSuccessUtc = DateTime.UtcNow;
+                LastSuccessUTC = DateTime.UtcNow;
                 LastSuccessSummary = Truncate(Summary, 120);
             }
         }
@@ -113,7 +109,7 @@ namespace OpenGate.Activity
             string Reference = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(4));
             lock (SyncRoot)
             {
-                LastFailureUtc = DateTime.UtcNow;
+                LastFailureUTC = DateTime.UtcNow;
                 LastFailureCategory = Category;
                 LastFailureSummary = Truncate(Summary, 120);
                 LastFailureReference = Reference;
@@ -126,13 +122,13 @@ namespace OpenGate.Activity
             lock (SyncRoot)
             {
                 if (
-                    LastFailureUtc.HasValue
-                    && (!LastSuccessUtc.HasValue || LastFailureUtc.Value >= LastSuccessUtc.Value)
+                    LastFailureUTC.HasValue
+                    && (!LastSuccessUTC.HasValue || LastFailureUTC.Value >= LastSuccessUTC.Value)
                 )
                 {
                     return
                         "Last failure "
-                        + LastFailureUtc.Value.ToLocalTime()
+                        + LastFailureUTC.Value.ToLocalTime()
                             .ToString("HH:mm:ss", CultureInfo.InvariantCulture)
                         + " — "
                         + LastFailureCategory
@@ -142,11 +138,11 @@ namespace OpenGate.Activity
                         + LastFailureReference
                         + ")";
                 }
-                if (LastSuccessUtc.HasValue)
+                if (LastSuccessUTC.HasValue)
                 {
                     return
                         "Last success "
-                        + LastSuccessUtc.Value.ToLocalTime()
+                        + LastSuccessUTC.Value.ToLocalTime()
                             .ToString("HH:mm:ss", CultureInfo.InvariantCulture)
                         + " — "
                         + LastSuccessSummary;

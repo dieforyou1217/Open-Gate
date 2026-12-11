@@ -13,6 +13,7 @@ namespace OpenGate
             // retry briefly instead of failing the copy outright. Never
             // throws: callers (menu secret copy, server/tunnel start
             // flows) treat failure as a logged false, not a crash.
+
             try
             {
                 for (int Attempt = 1; Attempt <= 5; Attempt++)
@@ -48,6 +49,7 @@ namespace OpenGate
                 // Allocate and fill BEFORE touching the clipboard, so an
                 // allocation/lock/copy failure leaves the user's
                 // existing clipboard contents intact.
+
                 nuint ByteCount = (nuint)((Text.Length + 1) * 2);
                 Memory = GlobalAlloc(GlobalMoveable, ByteCount);
                 if (Memory == 0)
@@ -93,6 +95,7 @@ namespace OpenGate
                         return false;
                     }
                     // The clipboard now owns the memory.
+
                     OwnershipTransferred = true;
                     return true;
                 }
