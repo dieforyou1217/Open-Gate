@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using OpenGate.Activity;
 using OpenGate.Server.Configuration;
 
 namespace OpenGate.Authentication
@@ -21,6 +22,33 @@ namespace OpenGate.Authentication
                 .Replace(">", "&gt;", StringComparison.Ordinal)
                 .Replace("\"", "&quot;", StringComparison.Ordinal)
                 .Replace("'", "&#39;", StringComparison.Ordinal);
+        }
+
+        // Host-only form of a (possibly URL-shaped) client_id for log
+        // lines: never log full client IDs, paths, or query strings.
+        private static string SafeClientHostForLog(string ClientId)
+        {
+            return Uri.TryCreate(ClientId, UriKind.Absolute, out Uri? Parsed)
+                ? Parsed.Host
+                : "<non-url>";
+        }
+
+        // Rejection reason for CIMD clients whose metadata could not
+        // be resolved, enriched with the most recent fetch failure
+        // (host + reason) when one was just recorded.
+        private static string CimdRejectionReason()
+        {
+            if (
+                LastCimdFailureHost != null
+                && LastCimdFailureReason != null
+                && DateTime.UtcNow - LastCimdFailureUtc < TimeSpan.FromSeconds(30L)
+            )
+            {
+                return (
+                    $"CIMD metadata fetch failed for host '{LastCimdFailureHost}': {LastCimdFailureReason}"
+                );
+            }
+            return "CIMD client redirect not registered (metadata fetch failed or redirect mismatch)";
         }
 
         private static string AuthorizationPage(string BodyHtml)
@@ -382,13 +410,36 @@ namespace OpenGate.Authentication
                     string GetResponseType = Context.Request.Query[
                         "response_type"
                     ].ToString();
-                    if (
-                        string.IsNullOrEmpty(GetClientID)
-                        || string.IsNullOrEmpty(GetRedirectUri)
-                        || GetResponseType != "code"
-                        || !Service.IsRedirectUriRegistered(GetClientID, GetRedirectUri)
-                    )
+                    string? GetRejection = null;
+                    if (string.IsNullOrEmpty(GetClientID) || string.IsNullOrEmpty(GetRedirectUri))
                     {
+                        GetRejection = "missing client_id or redirect_uri";
+                    }
+                    else if (GetResponseType != "code")
+                    {
+                        GetRejection = $"unsupported response_type '{GetResponseType}'";
+                    }
+                    else if (!Service.IsRedirectUriRegistered(GetClientID, GetRedirectUri))
+                    {
+                        GetRejection = Service.IsCimdClientId(GetClientID)
+                            ? CimdRejectionReason()
+                            : "redirect URI is not registered for this client";
+                    }
+                    if (GetRejection != null)
+                    {
+                        Diagnostics.RecordFailure(
+                            "Authentication",
+                            Service.IsCimdClientId(GetClientID)
+                                ? GetRejection + "."
+                                : "Authorize GET rejected: " + GetRejection + "."
+                        );
+                        OpenGate.Activity.App.Warning(
+                            "Authorize GET rejected: "
+                                + GetRejection
+                                + " (client host: "
+                                + SafeClientHostForLog(GetClientID)
+                                + ")"
+                        );
                         return Results.Content(
                             AuthorizationPage(
                                 "<h1>Authorization failed</h1>"
@@ -419,7 +470,7 @@ namespace OpenGate.Authentication
                         + "<p>The client below is asking for access to this Open-Gate server. "
                         + "Check the client and scope before entering your "
                         + "owner secret — approval sends an authorization code to the client.</p>"
-                        + "<p>Client: <strong>"
+                        + "<p style=\"text-align:left\">Client: <strong>"
                         + HtmlEncodeText(GetClientID)
                         + "</strong><br>Scope: <strong>"
                         + HtmlEncodeText(
@@ -436,6 +487,7 @@ namespace OpenGate.Authentication
                                 )
                         )
                         + "</strong></p>"
+                        + "<p style=\"text-align:left;opacity:.75\">Ctrl+click any value above to copy it — or Ctrl+click the Owner Secret line in the Open-Gate menu footer to copy the owner secret.</p>"
                         + "<p>Enter the Open-Gate owner secret shown in the Open-Gate menu footer below Tunnel Status "
                         + "to authorize this MCP client.</p>"
                         + "<form method=\"post\" action=\"/oauth/authorize\">"
@@ -459,29 +511,74 @@ namespace OpenGate.Authentication
                     string ResponseType = Form["response_type"].ToString();
                     string CodeChallengeValue = Form["code_challenge"].ToString();
                     string CodeChallengeMethod = Form["code_challenge_method"].ToString();
-                    if (
-                        string.IsNullOrEmpty(ClientID)
-                        || !Uri.TryCreate(RedirectUri, UriKind.Absolute, out Uri? RedirectTarget)
-                        || !(
+                    bool RedirectValid =
+                        Uri.TryCreate(RedirectUri, UriKind.Absolute, out Uri? RedirectTarget)
+                        && (
                             RedirectTarget.Scheme == "https"
                             || (
                                 RedirectTarget.Scheme == "http"
                                 && RedirectTarget.Host is "localhost" or "127.0.0.1" or "::1"
                             )
                         )
-                        || RedirectTarget.Fragment.Length > 0
-                        || ResponseType != "code"
-                        || string.IsNullOrEmpty(CodeChallengeValue)
-                        || !IsValidS256CodeChallenge(CodeChallengeValue)
-                        || !string.Equals(
+                        && RedirectTarget.Fragment.Length == 0;
+                    string? PostRejection = null;
+                    if (string.IsNullOrEmpty(ClientID))
+                    {
+                        PostRejection = "missing client_id";
+                    }
+                    else if (!RedirectValid)
+                    {
+                        PostRejection = "invalid redirect_uri";
+                    }
+                    else if (ResponseType != "code")
+                    {
+                        PostRejection = $"unsupported response_type '{ResponseType}'";
+                    }
+                    else if (string.IsNullOrEmpty(CodeChallengeValue))
+                    {
+                        PostRejection = "missing code_challenge";
+                    }
+                    else if (!IsValidS256CodeChallenge(CodeChallengeValue))
+                    {
+                        PostRejection = "code_challenge is not a valid S256 challenge";
+                    }
+                    else if (
+                        !string.Equals(
                             CodeChallengeMethod,
                             "S256",
                             StringComparison.Ordinal
                         )
-                        || !Service.IsRedirectUriRegistered(ClientID, RedirectUri)
-                        || !Service.IsScopeRegistered(ClientID, Form["scope"].ToString())
                     )
                     {
+                        PostRejection =
+                            $"unsupported code_challenge_method '{CodeChallengeMethod}'";
+                    }
+                    else if (!Service.IsRedirectUriRegistered(ClientID, RedirectUri))
+                    {
+                        PostRejection = Service.IsCimdClientId(ClientID)
+                            ? CimdRejectionReason()
+                            : "redirect URI is not registered for this client";
+                    }
+                    else if (!Service.IsScopeRegistered(ClientID, Form["scope"].ToString()))
+                    {
+                        PostRejection =
+                            $"scope '{Form["scope"].ToString()}' is not registered for this client";
+                    }
+                    if (PostRejection != null)
+                    {
+                        Diagnostics.RecordFailure(
+                            "Authentication",
+                            Service.IsCimdClientId(ClientID)
+                                ? PostRejection + "."
+                                : "Authorize rejected: " + PostRejection + "."
+                        );
+                        OpenGate.Activity.App.Warning(
+                            "Authorize rejected: "
+                                + PostRejection
+                                + " (client host: "
+                                + SafeClientHostForLog(ClientID)
+                                + ")"
+                        );
                         return Results.Content(
                             AuthorizationPage(
                                 "<h1>Authorization failed</h1>"
@@ -622,6 +719,8 @@ namespace OpenGate.Authentication
                         + Separator
                         + "code="
                         + Uri.EscapeDataString(Code)
+                        + "&iss="
+                        + Uri.EscapeDataString(GetPublicBaseUrl(Context))
                         + (State.Length > 0 ? "&state=" + Uri.EscapeDataString(State) : string.Empty);
                     return Results.Redirect(Location);
                 }

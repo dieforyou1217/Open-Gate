@@ -529,9 +529,14 @@ namespace OpenGate.Authentication
         // empty request means the default ReadScope.
         internal bool IsScopeRegistered(string ClientID, string? RequestedScope)
         {
+            // OAuth scopes are space-delimited, but tolerate comma
+            // separators too: some clients join them for transport.
             string[] Requested = string.IsNullOrWhiteSpace(RequestedScope)
                 ? [ReadScope]
-                : RequestedScope.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                : RequestedScope.Split(
+                    [' ', ','],
+                    StringSplitOptions.RemoveEmptyEntries
+                );
             string[] Allowed;
             EnsurePendingLoaded();
             if (PendingClientID == ClientID && !string.IsNullOrWhiteSpace(PendingScope))
@@ -586,20 +591,26 @@ namespace OpenGate.Authentication
             // the consent screen (which displays the requested scope);
             // registrations that omitted an explicit scope historically
             // stored only the mcp:read default, so rejecting openid
-            // here breaks reconnecting clients. mcp:write is NOT in
-            // this base set: it still requires the stored registration
-            // scope to contain it.
-            Allowed = Allowed.Union([ReadScope, OpenIDScope]).ToArray();
-            // An already-approved client re-authorizing may also ask
-            // for write access: the consent screen displays the full
-            // requested scope for owner approval before any code is
-            // issued, so escalation is owner-gated there. Brand-new
-            // pending clients still need mcp:write in their stored
-            // registration scope (above).
-            if (IsApprovedClient(ClientID))
-            {
-                Allowed = Allowed.Union([WriteScope]).ToArray();
-            }
+            // here breaks reconnecting clients. The same applies to a
+            // brand-new pending client requesting mcp:write (its
+            // registration defaulted to mcp:read): write access is
+            // owner-gated at the consent screen either way, so the
+            // full server-supported set is always approvable there.
+            // Standard OIDC profile/email/offline_access tokens are
+            // likewise approvable (the server only acts on openid);
+            // rejecting them broke real clients whose authorize
+            // requests include them. Scope tokens outside this set
+            // still require the stored registration scope to contain them.
+            Allowed = Allowed
+                .Union([
+                    ReadScope,
+                    OpenIDScope,
+                    WriteScope,
+                    "profile",
+                    "email",
+                    "offline_access",
+                ])
+                .ToArray();
             return Requested.All(Scope => Allowed.Contains(Scope));
         }
 
@@ -1000,6 +1011,10 @@ namespace OpenGate.Authentication
 
         internal string? ResolveRegisteredAuthMethod(string ClientID)
         {
+            if (TryResolveCimdClient(ClientID, out Metadata? CimDInfo))
+            {
+                return CimDInfo!.AuthMethod;
+            }
             if (ClientAuthMethods.TryGetValue(ClientID, out string? Method))
             {
                 return Method;
@@ -1051,7 +1066,10 @@ namespace OpenGate.Authentication
             string? BasicSecret,
             string? FormId,
             string? FormSecret,
-            out string ErrorDescription
+            out string ErrorDescription,
+            string? ClientAssertion = null,
+            string? ClientAssertionType = null,
+            string? AssertionAudience = null
         )
         {
             ErrorDescription = "Client authentication failed.";
@@ -1068,6 +1086,33 @@ namespace OpenGate.Authentication
             {
                 ErrorDescription = "Conflicting client authentication methods.";
                 return false;
+            }
+            if (Method == "private_key_jwt")
+            {
+                if (HasBasic || HasPostSecret)
+                {
+                    ErrorDescription = "Conflicting client authentication methods.";
+                    return false;
+                }
+                if (string.IsNullOrEmpty(FormId) || FormId != ExpectedClientID)
+                {
+                    ErrorDescription = "Client identity missing or does not match.";
+                    return false;
+                }
+                if (
+                    !TryResolveCimdClient(ExpectedClientID, out Metadata? CimDInfo)
+                    || CimDInfo == null
+                )
+                {
+                    return false;
+                }
+                return VerifyCimdClientAssertion(
+                    CimDInfo,
+                    ClientAssertion,
+                    ClientAssertionType,
+                    AssertionAudience ?? string.Empty,
+                    out ErrorDescription
+                );
             }
             if (Method == "none")
             {
@@ -1260,6 +1305,10 @@ namespace OpenGate.Authentication
 
         internal string[]? ResolveRegisteredGrants(string ClientID)
         {
+            if (TryResolveCimdClient(ClientID, out Metadata? CimDInfo))
+            {
+                return CimDInfo!.GrantTypes;
+            }
             if (ClientGrantTypes.TryGetValue(ClientID, out string[]? Grants))
             {
                 return Grants;
@@ -1392,6 +1441,11 @@ namespace OpenGate.Authentication
 
         private bool TryGetRegisteredRedirectUris(string ClientID, out string[]? RedirectUris)
         {
+            if (TryResolveCimdClient(ClientID, out Metadata? CimDInfo))
+            {
+                RedirectUris = CimDInfo!.RedirectUris;
+                return true;
+            }
             if (ClientRedirectUris.TryGetValue(ClientID, out RedirectUris))
             {
                 return true;

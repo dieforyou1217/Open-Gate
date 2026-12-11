@@ -104,11 +104,13 @@ namespace OpenGate.Authentication
                 },
                 ["scopes_supported"] = new[] { ReadScope, WriteScope, OpenIDScope },
                 ["code_challenge_methods_supported"] = new[] { "S256" },
+                ["client_id_metadata_document_supported"] = true,
                 ["token_endpoint_auth_methods_supported"] = new[]
                 {
                     "none",
                     "client_secret_basic",
                     "client_secret_post",
+                    "private_key_jwt",
                 },
             };
         }
@@ -139,6 +141,7 @@ namespace OpenGate.Authentication
                 ["scopes_supported"] = new[] { OpenIDScope, ReadScope, WriteScope },
                 ["subject_types_supported"] = new[] { "public" },
                 ["id_token_signing_alg_values_supported"] = new[] { "RS256" },
+                ["client_id_metadata_document_supported"] = true,
                 ["claims_supported"] = ClaimsSupported,
                 ["code_challenge_methods_supported"] = new[] { "S256" },
                 ["token_endpoint_auth_methods_supported"] = new[]
@@ -146,6 +149,7 @@ namespace OpenGate.Authentication
                     "none",
                     "client_secret_basic",
                     "client_secret_post",
+                    "private_key_jwt",
                 },
             };
         }

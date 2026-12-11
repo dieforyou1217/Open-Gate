@@ -233,7 +233,10 @@ namespace OpenGate.Authentication
                                     BasicClientSecret,
                                     FormClientID,
                                     FormClientSecret,
-                                    out string CodeAuthDescription
+                                    out string CodeAuthDescription,
+                                    ClientAssertion: Field("client_assertion"),
+                                    ClientAssertionType: Field("client_assertion_type"),
+                                    AssertionAudience: GetPublicBaseUrl(Context)
                                 )
                             )
                             {
@@ -307,7 +310,12 @@ namespace OpenGate.Authentication
                                             BasicClientSecret,
                                             FormClientID,
                                             FormClientSecret,
-                                            out string RecordAuthDescription
+                                            out string RecordAuthDescription,
+                                            ClientAssertion: Field("client_assertion"),
+                                            ClientAssertionType: Field(
+                                                "client_assertion_type"
+                                            ),
+                                            AssertionAudience: GetPublicBaseUrl(Context)
                                         )
                                     )
                                     {
@@ -406,7 +414,10 @@ namespace OpenGate.Authentication
                                     BasicClientSecret,
                                     FormClientID,
                                     FormClientSecret,
-                                    out string RefreshAuthDescription
+                                    out string RefreshAuthDescription,
+                                    ClientAssertion: Field("client_assertion"),
+                                    ClientAssertionType: Field("client_assertion_type"),
+                                    AssertionAudience: GetPublicBaseUrl(Context)
                                 )
                             )
                             {
