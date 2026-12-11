@@ -38,6 +38,7 @@ namespace OpenGate.Server.Security
                 // GetFullPath rewrites an exact trailing device name such as
                 // "NUL" to the device-namespace form "\\.\NUL"; reject that
                 // normalized form too.
+
                 throw new InvalidOperationException("Device paths are not allowed.");
             }
             if (!AllowNetworkPaths && IsNetworkPath(FullPath))
@@ -120,6 +121,7 @@ namespace OpenGate.Server.Security
             {
                 // Drive type could not be determined; with network paths
                 // disabled, an unverifiable drive stays blocked.
+
                 return true;
             }
         }
@@ -131,6 +133,7 @@ namespace OpenGate.Server.Security
             // paths are allowed, normalize them to the plain UNC form so
             // the usual checks apply; when disallowed they keep hitting
             // the device-path rejection below.
+
             string[] Prefixes = ["\\\\?\\UNC\\", "\\\\.\\UNC\\", "//?/UNC/", "//./UNC/"];
             foreach (string Prefix in Prefixes)
             {
@@ -152,6 +155,7 @@ namespace OpenGate.Server.Security
             // resolve through a symlink/junction to a network or
             // hidden/system target. Revalidate every reparse component's
             // final target against the active restrictions.
+
             string? CurrentPath = FullPath;
             while (CurrentPath != null)
             {
@@ -182,6 +186,7 @@ namespace OpenGate.Server.Security
                     {
                         // With a security restriction active, a link whose
                         // final target cannot be determined stays blocked.
+
                         throw new InvalidOperationException(
                             "Access to this file is blocked by local permissions."
                         );
@@ -198,6 +203,7 @@ namespace OpenGate.Server.Security
                         // plus every directory up to the root) is checked
                         // with the same rule as direct paths, so a link
                         // cannot reach what a direct path cannot.
+
                         EnsureHiddenSystemAllowedForPath(Target.FullName, FailWhenMissing: true);
                     }
                 }
@@ -257,6 +263,7 @@ namespace OpenGate.Server.Security
             // Hidden/System attributes that say nothing about the file).
             // The same rule applies to direct paths and to resolved link
             // targets so a link cannot reach what a direct path cannot.
+
             string RootPath = Path.GetPathRoot(PathToCheck) ?? string.Empty;
             string? CurrentPath = PathToCheck;
             while (CurrentPath != null)
@@ -328,6 +335,7 @@ namespace OpenGate.Server.Security
             // be revalidated against the opened handle's actual target —
             // a link can point at a stream or device the supplied path
             // never mentions.
+
             string FinalPath;
             try
             {
@@ -373,6 +381,7 @@ namespace OpenGate.Server.Security
                 // makes the file hidden/system-reachable just as a
                 // symlink target there would, so every alias is checked
                 // with the same ancestry rule.
+
                 foreach (string LinkPath in PolicyGuard.GetLinkPaths(NormalizedPath))
                 {
                     string LinkCandidate = LinkPath;
@@ -421,6 +430,7 @@ namespace OpenGate.Server.Security
             // final-path comparison additionally catches a link that was
             // swapped in for the open and removed again afterwards,
             // because the opened handle still resolves to the target.
+
             EnsureNoReparsePointInPath(InputPath);
             string? ExpectedPath = TryGetLongPathName(InputPath);
             if (ExpectedPath == null)
@@ -429,6 +439,7 @@ namespace OpenGate.Server.Security
                 // final-handle comparison cannot run, and the re-walk
                 // above cannot prove the opened handle did not follow a
                 // link that has since been removed.
+
                 throw new InvalidOperationException(
                     "Access to this file is blocked by local permissions."
                 );
@@ -439,6 +450,7 @@ namespace OpenGate.Server.Security
                 // Mapped-drive final paths come back in UNC form; convert
                 // the expected path to the same form so the comparison
                 // applies with the same force as for ordinary paths.
+
                 string? RemoteName = TryGetMappedRemoteName(NormalizedExpectedPath);
                 if (RemoteName == null)
                 {
@@ -494,6 +506,7 @@ namespace OpenGate.Server.Security
                 // GetFinalPathNameByHandle always returns the extended
                 // form; strip it for local drive paths so they are not
                 // mistaken for network (\\...) paths.
+
                 NormalizedPath = NormalizedPath[4..];
             }
             return NormalizedPath;
@@ -624,6 +637,7 @@ namespace OpenGate.Server.Security
             Stem = Stem.TrimEnd(' ', '.');
             // Win32 treats the superscript digits U+00B9/U+00B2/U+00B3 as
             // the device digits 1/2/3 for COM and LPT names.
+
             Stem = Stem.Replace('\u00B9', '1').Replace('\u00B2', '2').Replace('\u00B3', '3');
             return Stem.Equals("CON", StringComparison.OrdinalIgnoreCase)
                 || Stem.Equals("PRN", StringComparison.OrdinalIgnoreCase)
@@ -654,6 +668,7 @@ namespace OpenGate.Server.Security
             // check against it misses forward-slash rooted paths and
             // would leave the drive colon in place (false ADS positive
             // for perfectly ordinary "D:/..." paths).
+
             if (
                 Text.Length >= 2
                 && Text[1] == ':'

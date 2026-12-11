@@ -92,6 +92,7 @@ namespace OpenGate.Server.Security
             foreach (string LinkName in LinkNames)
             {
                 // FindFirstFileNameW returns full paths, not bare file names.
+
                 string LinkFileName = Path.GetFileName(LinkName);
                 foreach (string Pattern in SensitivePatterns)
                 {
@@ -108,6 +109,7 @@ namespace OpenGate.Server.Security
             {
                 // The final target could not be determined; with sensitive
                 // blocking enabled, an unverifiable file stays blocked.
+
                 throw Blocked();
             }
         }
@@ -124,6 +126,7 @@ namespace OpenGate.Server.Security
             // must equal the enumerated count. Anything else (unsupported
             // or failed enumeration, unknown count) stays blocked rather
             // than letting an unexamined alias through.
+
             List<string> Names = GetLinkNames(FullPath, out bool EnumerationComplete);
             int LinkCount = GetLinkCount(FullPath);
             if (LinkCount <= 0 || !EnumerationComplete || Names.Count != LinkCount)
@@ -155,6 +158,7 @@ namespace OpenGate.Server.Security
                         // ERROR_INSUFFICIENT_BUFFER / ERROR_MORE_DATA:
                         // StringLength holds the required size; retry
                         // with a larger buffer.
+
                         int RequiredSize = (int)StringLength + 1;
                         if (RequiredSize > 131072)
                         {
@@ -168,12 +172,14 @@ namespace OpenGate.Server.Security
                     {
                         // ERROR_ACCESS_DENIED / ERROR_SHARING_VIOLATION: the
                         // alias set could not be verified, so block.
+
                         throw Blocked();
                     }
                     // Other errors (not supported on this filesystem, name
                     // not found): enumeration did not establish the alias
                     // set, so it is reported incomplete and the caller
                     // fails closed (see GetCompleteLinkPaths).
+
                     EnumerationComplete = false;
                     return Names;
                 }
@@ -184,6 +190,7 @@ namespace OpenGate.Server.Security
                     {
                         // The returned length can include the terminating
                         // null; trim it so name matching sees the bare path.
+
                         Names.Add(
                             new string(
                                 Buffer,
@@ -201,6 +208,7 @@ namespace OpenGate.Server.Security
                         {
                             // ERROR_NO_MORE_FILES / ERROR_HANDLE_EOF:
                             // enumeration complete.
+
                             break;
                         }
                         if (Error is 122 or 234)
@@ -261,9 +269,9 @@ namespace OpenGate.Server.Security
         // is 4 and is a Set-only class — passing it to
         // GetFileInformationByHandleEx must never be used to retrieve
         // identity (it silently falls back and masks the defect).
-        private const int FileBasicInfoClass = 0;
 
-        private const int FileIdInfoClass = 18;
+        private const int FileBasicInfoClass = 0;
+        private const int FileIDInfoClass = 18;
 
         // Verified handle identity for Search snapshots: the full
         // 64-bit volume serial plus the complete 128-bit file ID from
@@ -282,35 +290,36 @@ namespace OpenGate.Server.Security
         // fallback applies the same nonzero-component rules as the
         // snapshot validator. Fallback volume serials are the 32-bit
         // basic-info value zero-extended into the 64-bit field.
+
         internal static bool TryGetHandleIdentity(
             string Phase,
             FileStream Stream,
             out string FileIdentity,
-            out DateTime LastWriteUtc,
+            out DateTime LastWriteUTC,
             out int NativeError
         )
         {
             FileIdentity = string.Empty;
-            LastWriteUtc = default;
+            LastWriteUTC = default;
             NativeError = 0;
             nint Handle = Stream.SafeFileHandle.DangerousGetHandle();
-            byte[] FileIdBuffer = new byte[24];
-            bool FileIdOk;
-            int FileIdError;
-            if (TrySimulateIdentityFailure("fileid", Phase, out int SimulatedFileIdError))
+            byte[] FileIDBuffer = new byte[24];
+            bool FileIDOk;
+            int FileIDError;
+            if (TrySimulateIdentityFailure("fileid", Phase, out int SimulatedFileIDError))
             {
-                FileIdOk = false;
-                FileIdError = SimulatedFileIdError;
+                FileIDOk = false;
+                FileIDError = SimulatedFileIDError;
             }
             else
             {
-                FileIdOk = GetFileInformationByHandleEx(
+                FileIDOk = GetFileInformationByHandleEx(
                     Handle,
-                    FileIdInfoClass,
-                    FileIdBuffer,
-                    (uint)FileIdBuffer.Length
+                    FileIDInfoClass,
+                    FileIDBuffer,
+                    (uint)FileIDBuffer.Length
                 );
-                FileIdError = FileIdOk ? 0 : Marshal.GetLastWin32Error();
+                FileIDError = FileIDOk ? 0 : Marshal.GetLastWin32Error();
             }
             byte[] BasicBuffer = new byte[40];
             bool BasicOk;
@@ -330,36 +339,36 @@ namespace OpenGate.Server.Security
                 );
                 BasicError = BasicOk ? 0 : Marshal.GetLastWin32Error();
             }
-            if (FileIdOk && BasicOk)
+            if (FileIDOk && BasicOk)
             {
-                ulong VolumeSerial = BitConverter.ToUInt64(FileIdBuffer, 0);
+                ulong VolumeSerial = BitConverter.ToUInt64(FileIDBuffer, 0);
                 long LastWriteTicks = BitConverter.ToInt64(BasicBuffer, 16);
-                bool FileIdNonZero = FileIdBuffer.Skip(8).Any(Value => Value != 0);
+                bool FileIDNonZero = FileIDBuffer.Skip(8).Any(Value => Value != 0);
                 if (
                     VolumeSerial == 0
-                    || !FileIdNonZero
+                    || !FileIDNonZero
                     || !TryFromFileTime(
                         MaybeOverrideFileTimeTicks("lastwrite", LastWriteTicks),
-                        out DateTime ExLastWriteUtc
+                        out DateTime ExLastWriteUTC
                     )
                 )
                 {
                     return false;
                 }
-                string FileIdHex = Convert.ToHexString(FileIdBuffer.AsSpan(8));
-                FileIdentity = $"{VolumeSerial:X16}-{FileIdHex}";
-                LastWriteUtc = ExLastWriteUtc;
+                string FileIDHex = Convert.ToHexString(FileIDBuffer.AsSpan(8));
+                FileIdentity = $"{VolumeSerial:X16}-{FileIDHex}";
+                LastWriteUTC = ExLastWriteUTC;
                 return true;
             }
-            IdentityApiOutcome FileIdOutcome = FileIdOk
-                ? IdentityApiOutcome.Success
-                : ClassifyIdentityApiError(FileIdError);
-            IdentityApiOutcome BasicOutcome = BasicOk
-                ? IdentityApiOutcome.Success
-                : ClassifyIdentityApiError(BasicError);
+            IdentityAPIOutcome FileIDOutcome = FileIDOk
+                ? IdentityAPIOutcome.Success
+                : ClassifyIdentityAPIError(FileIDError);
+            IdentityAPIOutcome BasicOutcome = BasicOk
+                ? IdentityAPIOutcome.Success
+                : ClassifyIdentityAPIError(BasicError);
             if (
-                FileIdOutcome == IdentityApiOutcome.Unexpected
-                || BasicOutcome == IdentityApiOutcome.Unexpected
+                FileIDOutcome == IdentityAPIOutcome.Unexpected
+                || BasicOutcome == IdentityAPIOutcome.Unexpected
             )
             {
                 // Any unexpected failure — access denied, invalid
@@ -367,21 +376,23 @@ namespace OpenGate.Server.Security
                 // metadata, or anything unclassified — fails closed
                 // with the exact native error preserved, even when the
                 // other extended call succeeded. No legacy downgrade.
+
                 NativeError =
-                    FileIdOutcome == IdentityApiOutcome.Unexpected ? FileIdError : BasicError;
+                    FileIDOutcome == IdentityAPIOutcome.Unexpected ? FileIDError : BasicError;
                 FileIdentity = string.Empty;
-                LastWriteUtc = default;
+                LastWriteUTC = default;
                 return false;
             }
             // Every failure so far is an explicitly unsupported
             // filesystem condition (or a partial extended success):
             // the legacy basic-info fallback may assemble a complete
             // volume+index+mtime identity under the same validity rules.
+
             if (!GetFileInformationByHandle(Handle, out ByHandleFileInformation Info))
             {
                 NativeError = Marshal.GetLastWin32Error();
                 FileIdentity = string.Empty;
-                LastWriteUtc = default;
+                LastWriteUTC = default;
                 return false;
             }
             ulong FileIndex = ((ulong)Info.FileIndexHigh << 32) | Info.FileIndexLow;
@@ -390,20 +401,20 @@ namespace OpenGate.Server.Security
                 || FileIndex == 0
                 || !TryFromFileTime(
                     MaybeOverrideFileTimeTicks("lastwrite", Info.LastWriteTime),
-                    out DateTime LegacyLastWriteUtc
+                    out DateTime LegacyLastWriteUTC
                 )
             )
             {
                 FileIdentity = string.Empty;
-                LastWriteUtc = default;
+                LastWriteUTC = default;
                 return false;
             }
-            LastWriteUtc = LegacyLastWriteUtc;
+            LastWriteUTC = LegacyLastWriteUTC;
             FileIdentity = $"{Info.VolumeSerialNumber:X16}-{FileIndex:X16}";
             return true;
         }
 
-        private enum IdentityApiOutcome
+        private enum IdentityAPIOutcome
         {
             Success,
             Unsupported,
@@ -422,6 +433,7 @@ namespace OpenGate.Server.Security
         // Debug builds: Release builds ignore the variable entirely so
         // production deployments can never accidentally enter
         // failure-injection mode.
+
         private static bool TrySimulateIdentityFailure(
             string Operation,
             string Phase,
@@ -465,7 +477,7 @@ namespace OpenGate.Server.Security
 #endif
         }
 
-        private static IdentityApiOutcome ClassifyIdentityApiError(int Win32Error)
+        private static IdentityAPIOutcome ClassifyIdentityAPIError(int Win32Error)
         {
             // Only ERROR_INVALID_FUNCTION (1) and ERROR_NOT_SUPPORTED
             // (50) classify as unsupported-filesystem conditions.
@@ -473,9 +485,10 @@ namespace OpenGate.Server.Security
             // invalid parameter (87), insufficient buffer (122),
             // network/transient device errors, and any unclassified
             // code — is Unexpected and must fail closed.
+
             return Win32Error is 1 or 50
-                ? IdentityApiOutcome.Unsupported
-                : IdentityApiOutcome.Unexpected;
+                ? IdentityAPIOutcome.Unsupported
+                : IdentityAPIOutcome.Unexpected;
         }
 
         // Largest FILETIME (100-ns ticks since 1601-01-01) that
@@ -485,6 +498,7 @@ namespace OpenGate.Server.Security
         // value (the FILETIME epoch), never an absence marker here;
         // out-of-range native values fail closed instead of throwing
         // ArgumentOutOfRangeException through metadata paths.
+
         private const long MaxFileTimeTicks = 2650467743999999999L;
 
         private static bool TryFromFileTime(long FileTimeTicks, out DateTime Value)
@@ -502,47 +516,47 @@ namespace OpenGate.Server.Security
             string Phase,
             FileStream Stream,
             out long SizeBytes,
-            out DateTime? CreationUtc,
-            out DateTime? LastWriteUtc,
-            out DateTime? LastAccessUtc,
+            out DateTime? CreationUTC,
+            out DateTime? LastWriteUTC,
+            out DateTime? LastAccessUTC,
             out bool? IsReadOnly,
             out int MetadataNativeError,
             out string? MetadataFailureDetail
         )
         {
             SizeBytes = 0;
-            CreationUtc = null;
-            LastWriteUtc = null;
-            LastAccessUtc = null;
+            CreationUTC = null;
+            LastWriteUTC = null;
+            LastAccessUTC = null;
             IsReadOnly = null;
             MetadataNativeError = 0;
             MetadataFailureDetail = null;
-            bool SimulatedApiFailure = TrySimulateHandleMetadataFailure(
+            bool SimulatedAPIFailure = TrySimulateHandleMetadataFailure(
                 Phase,
                 out string SimulatedStreamFailureKind,
                 out int SimulatedWin32Error,
                 out int SimulatedStreamWin32Error
             );
             ByHandleFileInformation Info = default;
-            int ApiError = 0;
-            bool ApiSucceeded;
-            if (SimulatedApiFailure)
+            int APIError = 0;
+            bool APISucceeded;
+            if (SimulatedAPIFailure)
             {
-                ApiSucceeded = false;
-                ApiError = SimulatedWin32Error;
+                APISucceeded = false;
+                APIError = SimulatedWin32Error;
             }
             else
             {
-                ApiSucceeded = GetFileInformationByHandle(
+                APISucceeded = GetFileInformationByHandle(
                     Stream.SafeFileHandle.DangerousGetHandle(),
                     out Info
                 );
-                if (!ApiSucceeded)
+                if (!APISucceeded)
                 {
-                    ApiError = Marshal.GetLastWin32Error();
+                    APIError = Marshal.GetLastWin32Error();
                 }
             }
-            if (!ApiSucceeded)
+            if (!APISucceeded)
             {
                 // Native handle metadata is unavailable: fall back to
                 // the opened stream's own length, which still describes
@@ -559,10 +573,11 @@ namespace OpenGate.Server.Security
                 // does not by itself represent both causes; the detail
                 // string always names both operations with their own
                 // codes/types when both failed, so neither cause is lost.
-                MetadataNativeError = ApiError;
+
+                MetadataNativeError = APIError;
                 MetadataFailureDetail =
-                    ApiError != 0
-                        ? $"GetFileInformationByHandle failed with Win32 error {ApiError}"
+                    APIError != 0
+                        ? $"GetFileInformationByHandle failed with Win32 error {APIError}"
                         : "GetFileInformationByHandle failed";
                 if (
                     TryGetStreamLength(
@@ -600,33 +615,34 @@ namespace OpenGate.Server.Security
             // converted separately and left null when its native value
             // is out of range, instead of discarding the handle size
             // and forcing callers to fall back to path-based metadata.
+
             SizeBytes = ((long)Info.FileSizeHigh << 32) | Info.FileSizeLow;
             if (
                 TryFromFileTime(
                     MaybeOverrideFileTimeTicks("creation", Info.CreationTime),
-                    out DateTime CreationTimeUtc
+                    out DateTime CreationTimeUTC
                 )
             )
             {
-                CreationUtc = CreationTimeUtc;
+                CreationUTC = CreationTimeUTC;
             }
             if (
                 TryFromFileTime(
                     MaybeOverrideFileTimeTicks("lastwrite", Info.LastWriteTime),
-                    out DateTime LastWriteTimeUtc
+                    out DateTime LastWriteTimeUTC
                 )
             )
             {
-                LastWriteUtc = LastWriteTimeUtc;
+                LastWriteUTC = LastWriteTimeUTC;
             }
             if (
                 TryFromFileTime(
                     MaybeOverrideFileTimeTicks("lastaccess", Info.LastAccessTime),
-                    out DateTime LastAccessTimeUtc
+                    out DateTime LastAccessTimeUTC
                 )
             )
             {
-                LastAccessUtc = LastAccessTimeUtc;
+                LastAccessUTC = LastAccessTimeUTC;
             }
             IsReadOnly = (Info.FileAttributes & 0x00000001) != 0;
             return true;
@@ -637,6 +653,7 @@ namespace OpenGate.Server.Security
         // throws the corresponding exception so the real handling path
         // is exercised; failures report the exception type name and,
         // for IOException, its native error code.
+
         private static bool TryGetStreamLength(
             FileStream Stream,
             string SimulatedFailureKind,
@@ -725,6 +742,7 @@ namespace OpenGate.Server.Security
         // metadata is retrieved at that phase, so earlier phases succeed
         // normally and the targeted verification branch is exercised.
         // Release builds ignore the variable entirely.
+
         private static bool TrySimulateHandleMetadataFailure(
             string Phase,
             out string SimulatedStreamFailureKind,
@@ -868,6 +886,7 @@ namespace OpenGate.Server.Security
         // validation, so boundary values the filesystem refuses to
         // store can be exercised deterministically. Release builds
         // ignore the variable entirely.
+
         private static long MaybeOverrideFileTimeTicks(string Field, long RawTicks)
         {
 #if DEBUG
@@ -905,6 +924,7 @@ namespace OpenGate.Server.Security
             // classic 260-character limit unless the extended-length
             // prefix is present; .NET APIs add it implicitly, these
             // LibraryImports do not.
+
             if (FullPath.Length <= 260 || FullPath.StartsWith("\\\\?\\", StringComparison.Ordinal)
                 || FullPath.StartsWith("\\\\.\\", StringComparison.Ordinal))
             {
@@ -956,23 +976,14 @@ namespace OpenGate.Server.Security
         private struct ByHandleFileInformation
         {
             public uint FileAttributes;
-
             public long CreationTime;
-
             public long LastAccessTime;
-
             public long LastWriteTime;
-
             public uint VolumeSerialNumber;
-
             public uint FileSizeHigh;
-
             public uint FileSizeLow;
-
             public uint NumberOfLinks;
-
             public uint FileIndexHigh;
-
             public uint FileIndexLow;
         }
 
@@ -994,9 +1005,9 @@ namespace OpenGate.Server.Security
             out ByHandleFileInformation FileInformation
         );
 
-        // FILE_INFO_BY_HANDLE_CLASS.FileIdInfo (18, FileIdInfoClass):
+        // FILE_INFO_BY_HANDLE_CLASS.FileIdInfo (18, FileIDInfoClass):
         // returns an ULONGLONG volume serial followed by the 16-byte
-        // FILE_ID_128. Callers must pass the named FileIdInfoClass
+        // FILE_ID_128. Callers must pass the named FileIDInfoClass
         // constant (18), never a raw literal. FileBasicInfo is class 0.
         [LibraryImport("kernel32.dll", SetLastError = true)]
         [return: MarshalAs(UnmanagedType.Bool)]
@@ -1043,6 +1054,7 @@ namespace OpenGate.Server.Security
         // printable-or-whitespace low byte. Plain UTF-8/ASCII (no
         // alternating zeros) and binary data do not match, so callers
         // keep their UTF-8 default for anything ambiguous.
+
         internal static string? DetectBomlessEncoding(ReadOnlySpan<byte> Sample)
         {
             ReadOnlySpan<byte> Bounded = Sample.Length > 1024 ? Sample[..1024] : Sample;

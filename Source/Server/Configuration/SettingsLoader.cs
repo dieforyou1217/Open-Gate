@@ -34,15 +34,10 @@ namespace OpenGate.Server.Configuration
         }
 
         internal SettingsLoadStatus Status { get; }
-
         internal ServerSettings? Settings { get; }
-
         internal string? ErrorMessage { get; }
-
         internal string ConfigPath { get; }
-
         internal Exception? LoadException { get; }
-
         internal bool IsUsable => Settings != null && Status != SettingsLoadStatus.Invalid;
     }
 
@@ -70,28 +65,19 @@ namespace OpenGate.Server.Configuration
         }
 
         internal SettingsUpdateStatus Status { get; }
-
         internal ServerSettings? Settings { get; }
-
         internal string? ErrorMessage { get; }
-
         internal string? BackupPath { get; }
     }
 
     internal static partial class SettingsLoader
     {
         private static readonly object SettingsSyncLock = new();
-
         private static Mutex? SettingsMutex;
-
         private const string ConfigFileName = "Configuration.json";
-
         private const string PreviousConfigFileName = "config.json";
-
         private const string LegacyWorkspaceFileName = "Workspace.json";
-
         private static readonly object ConfigMigrationLock = new();
-
         private static bool ConfigMigrationChecked;
 
         internal static string GetConfigDirectory()
@@ -199,6 +185,7 @@ namespace OpenGate.Server.Configuration
         // file, moved into place, directory-flushed, and its source
         // removed. Any failure leaves the source in place and
         // GetConfigPath falls back to it.
+
         private static void EnsureConfigMigrated(string DirectoryPath)
         {
             lock (ConfigMigrationLock)
@@ -306,6 +293,7 @@ namespace OpenGate.Server.Configuration
                     // copy demonstrably parses; deleting them after a
                     // failed parse would destroy the only recoverable
                     // originals and leave an invalid authoritative file.
+
                     if (MigratedUsable)
                     {
                         foreach (string Candidate in Candidates)
@@ -498,6 +486,7 @@ namespace OpenGate.Server.Configuration
                             // leave a brief instant where the destination
                             // path does not exist; retry before declaring
                             // the configuration missing.
+
                             LastException = new FileNotFoundException(
                                 "Local configuration is missing."
                             );
@@ -519,6 +508,7 @@ namespace OpenGate.Server.Configuration
                             // A recovery journal appeared after the gate
                             // check: never fall through to first-run
                             // creation while recovery is unresolved.
+
                             LastException = new IOException(
                                 "Local configuration recovery is pending."
                             );
@@ -541,6 +531,7 @@ namespace OpenGate.Server.Configuration
                             // Another writer created the file first; retry
                             // the load so the existing file is read instead
                             // of being overwritten with defaults.
+
                             LastException = new IOException(
                                 "Local configuration was created by another writer."
                             );
@@ -597,6 +588,7 @@ namespace OpenGate.Server.Configuration
                     // every tool call; a lock or partial write observed here
                     // is usually transient, so retry briefly before failing
                     // closed.
+
                     Thread.Sleep(30);
                 }
             }
@@ -662,6 +654,7 @@ namespace OpenGate.Server.Configuration
                         WriteTemporaryContents(TemporaryPath, Contents);
                         // No-overwrite move: fails instead of replacing a
                         // configuration another writer created first.
+
                         File.Move(TemporaryPath, ConfigPath, overwrite: false);
                         FlushConfigDirectoryDurable(ConfigPath);
                         return true;
@@ -700,6 +693,7 @@ namespace OpenGate.Server.Configuration
             // replacement prepared, with verification after the replace,
             // so a concurrent external edit is re-read and re-stripped
             // instead of being overwritten.
+
             lock (SettingsSyncLock)
             {
                 if (!TryEnterSettingsMutex())
@@ -770,6 +764,7 @@ namespace OpenGate.Server.Configuration
                                 // memory and the strip is retried on the
                                 // next load, so a failed migration rewrite
                                 // never invalidates this load.
+
                                 return;
                             }
                             Thread.Sleep(50);
@@ -803,7 +798,7 @@ namespace OpenGate.Server.Configuration
                     {
                         JournalRecoveryStatus RecoveryStatus = TryRecoverJournal(
                             out string? RecoveryError,
-                            out string? RecoveredTransactionId
+                            out string? RecoveredTransactionID
                         );
                         if (
                             RecoveryStatus is JournalRecoveryStatus.Blocked
@@ -840,9 +835,9 @@ namespace OpenGate.Server.Configuration
                                 StringComparison.Ordinal
                             )
                             && (
-                                string.IsNullOrEmpty(RecoveredTransactionId)
+                                string.IsNullOrEmpty(RecoveredTransactionID)
                                 || string.Equals(
-                                    RecoveredTransactionId,
+                                    RecoveredTransactionID,
                                     PendingTransactionId,
                                     StringComparison.Ordinal
                                 )
@@ -852,6 +847,7 @@ namespace OpenGate.Server.Configuration
                             // The previous attempt's journal was replayed by
                             // the recovery gate above, so its mutation is
                             // already applied exactly once; do not reapply.
+
                             return new SettingsUpdateResult(
                                 SettingsUpdateStatus.Updated,
                                 Current.Settings,
@@ -868,6 +864,7 @@ namespace OpenGate.Server.Configuration
                         {
                             // A faulty mutation must fail the save closed
                             // (file untouched) rather than crash the UI.
+
                             return new SettingsUpdateResult(
                                 SettingsUpdateStatus.SaveFailed,
                                 null,
@@ -876,7 +873,7 @@ namespace OpenGate.Server.Configuration
                         }
                         string IntendedContents = SerializeSettings(UpdatedSettings);
                         PendingIntendedContents = IntendedContents;
-                        string AttemptTransactionId = string.Empty;
+                        string AttemptTransactionID = string.Empty;
                         try
                         {
                             // Hold a deny-write guard on the destination
@@ -890,6 +887,7 @@ namespace OpenGate.Server.Configuration
                             // for the whole update. Readers opening the
                             // file during the brief guarded write retry
                             // and then observe the complete new contents.
+
                             using ConfigGuardHandle? Guard = TryAcquireConfigGuard(
                                 Current.ConfigPath
                             );
@@ -940,11 +938,11 @@ namespace OpenGate.Server.Configuration
                                 Current.ConfigPath,
                                 IntendedContents,
                                 out string JournalError,
-                                out AttemptTransactionId
+                                out AttemptTransactionID
                             );
-                            if (AttemptTransactionId.Length > 0)
+                            if (AttemptTransactionID.Length > 0)
                             {
-                                PendingTransactionId = AttemptTransactionId;
+                                PendingTransactionId = AttemptTransactionID;
                             }
                             if (!GuardedWriteOk)
                             {
@@ -959,9 +957,9 @@ namespace OpenGate.Server.Configuration
                         catch (Exception Ex)
                             when (Ex is IOException or UnauthorizedAccessException)
                         {
-                            if (AttemptTransactionId.Length > 0)
+                            if (AttemptTransactionID.Length > 0)
                             {
-                                PendingTransactionId = AttemptTransactionId;
+                                PendingTransactionId = AttemptTransactionID;
                             }
                             if (Attempt >= 5)
                             {
@@ -1139,6 +1137,7 @@ namespace OpenGate.Server.Configuration
                             // exact guarded snapshot bytes being replaced,
                             // so a retry after an external change backs up
                             // the contents that attempt actually overwrites.
+
                             AttemptBackupPath = CreateBackupPath(ConfigPath);
                             using (
                                 FileStream BackupStream = new(
@@ -1258,6 +1257,7 @@ namespace OpenGate.Server.Configuration
                 // file data durable before the temp file is moved into
                 // place, so a crash cannot leave an empty/partial
                 // Configuration.json behind a surviving directory entry.
+
                 TemporaryStream.Flush(flushToDisk: true);
             }
         }
@@ -1393,6 +1393,7 @@ namespace OpenGate.Server.Configuration
         // protection in Authentication/Service.cs, which keeps its own
         // private P/Invokes. System.Security.Cryptography.ProtectedData
         // is not referenced by this project.
+
         private const uint CryptProtectUiForbidden = 0x00000001;
 
         [StructLayout(LayoutKind.Sequential)]
@@ -1402,7 +1403,7 @@ namespace OpenGate.Server.Configuration
             public nint PbData;
         }
 
-        private static byte[]? DpapiProtect(byte[] PlainBytes)
+        private static byte[]? DPAPIProtect(byte[] PlainBytes)
         {
             nint PlainPtr = Marshal.AllocHGlobal(PlainBytes.Length);
             try
@@ -1444,7 +1445,7 @@ namespace OpenGate.Server.Configuration
             }
         }
 
-        private static byte[]? DpapiUnprotect(byte[] ProtectedBytes)
+        private static byte[]? DPAPIUnprotect(byte[] ProtectedBytes)
         {
             nint ProtectedPtr = Marshal.AllocHGlobal(ProtectedBytes.Length);
             try
@@ -1519,6 +1520,7 @@ namespace OpenGate.Server.Configuration
         // create files in this directory could forge. Returns null when
         // the key is missing, unreadable, or not decryptable by this
         // user — callers then refuse the journal (fail closed).
+
         private static byte[]? LoadJournalKey(string ConfigPath)
         {
             try
@@ -1528,7 +1530,7 @@ namespace OpenGate.Server.Configuration
                 {
                     return null;
                 }
-                byte[]? Key = DpapiUnprotect(File.ReadAllBytes(KeyPath));
+                byte[]? Key = DPAPIUnprotect(File.ReadAllBytes(KeyPath));
                 return Key != null && Key.Length == 32 ? Key : null;
             }
             catch (Exception)
@@ -1548,7 +1550,7 @@ namespace OpenGate.Server.Configuration
             {
                 string KeyPath = GetJournalKeyPath(ConfigPath);
                 byte[] NewKey = RandomNumberGenerator.GetBytes(32);
-                byte[]? ProtectedNew = DpapiProtect(NewKey);
+                byte[]? ProtectedNew = DPAPIProtect(NewKey);
                 if (ProtectedNew == null)
                 {
                     return null;
@@ -1582,6 +1584,7 @@ namespace OpenGate.Server.Configuration
                 {
                     // Lost a creation race: another process installed
                     // its key first; clean up and load theirs below.
+
                     try
                     {
                         File.Delete(TempPath);
@@ -1600,10 +1603,10 @@ namespace OpenGate.Server.Configuration
         private static bool TryWriteJournal(
             string ConfigPath,
             string IntendedContents,
-            out string TransactionId
+            out string TransactionID
         )
         {
-            TransactionId = Guid.NewGuid().ToString("N");
+            TransactionID = Guid.NewGuid().ToString("N");
             if (!IsConfigDirectoryTrusted(ConfigPath))
             {
                 return false;
@@ -1626,7 +1629,7 @@ namespace OpenGate.Server.Configuration
                 + "\nLENGTH:"
                 + Payload.Length.ToString(CultureInfo.InvariantCulture)
                 + "\nTXN:"
-                + TransactionId
+                + TransactionID
                 + "\n";
             byte[] HeaderBytes = Encoding.ASCII.GetBytes(Header);
             try
@@ -1635,6 +1638,7 @@ namespace OpenGate.Server.Configuration
                 // a pending recovery record must be resolved (by recovery
                 // or by the explicit reset evidence path), never silently
                 // replaced by a new transaction.
+
                 using FileStream JournalStream = new(
                     JournalPath,
                     FileMode.CreateNew,
@@ -1654,11 +1658,11 @@ namespace OpenGate.Server.Configuration
                 TryReadValidJournal(
                     JournalPath,
                     out byte[] VerifiedPayload,
-                    out string VerifiedTransactionId
+                    out string VerifiedTransactionID
                 ) == JournalReadStatus.Valid
                 && string.Equals(
-                    VerifiedTransactionId,
-                    TransactionId,
+                    VerifiedTransactionID,
+                    TransactionID,
                     StringComparison.Ordinal
                 )
                 && VerifiedPayload.SequenceEqual(Payload);
@@ -1672,15 +1676,16 @@ namespace OpenGate.Server.Configuration
         private static JournalReadStatus TryReadValidJournal(
             string JournalPath,
             out byte[] PayloadBytes,
-            out string TransactionId
+            out string TransactionID
         )
         {
             PayloadBytes = [];
-            TransactionId = string.Empty;
+            TransactionID = string.Empty;
             // Open with FILE_FLAG_OPEN_REPARSE_POINT so a planted symlink
             // or junction at the journal path is observed as itself (and
             // rejected below) instead of being silently followed to its
             // target. Regular files are unaffected by the flag.
+
             nint Handle = CreateFileW(
                 JournalPath,
                 0x80000000,
@@ -1716,6 +1721,7 @@ namespace OpenGate.Server.Configuration
                 // A journal is trusted only as a plain single-link file:
                 // a reparse point or hard-link alias means the bytes at
                 // this pathname are not necessarily our recovery record.
+
                 if ((Attributes & 0x00000400) != 0 || LinkCount != 1)
                 {
                     return JournalReadStatus.Invalid;
@@ -1789,7 +1795,7 @@ namespace OpenGate.Server.Configuration
                     {
                         return JournalReadStatus.Invalid;
                     }
-                    TransactionId = FourthLine["TXN:".Length..].Trim();
+                    TransactionID = FourthLine["TXN:".Length..].Trim();
                     HeaderEnd = NewlinePositions[3];
                 }
                 if (PayloadLength < 0 || HeaderEnd + 1 + PayloadLength != Raw.Length)
@@ -1884,11 +1890,11 @@ namespace OpenGate.Server.Configuration
 
         private static JournalRecoveryStatus TryRecoverJournal(
             out string? ErrorMessage,
-            out string? RecoveredTransactionId
+            out string? RecoveredTransactionID
         )
         {
             ErrorMessage = null;
-            RecoveredTransactionId = null;
+            RecoveredTransactionID = null;
             string ConfigPath;
             try
             {
@@ -1922,7 +1928,7 @@ namespace OpenGate.Server.Configuration
                     JournalReadStatus ReadStatus = TryReadValidJournal(
                         JournalPath,
                         out byte[] PayloadBytes,
-                        out string JournalTransactionId
+                        out string JournalTransactionID
                     );
                     if (ReadStatus == JournalReadStatus.Missing)
                     {
@@ -1942,6 +1948,7 @@ namespace OpenGate.Server.Configuration
                         // never trusted on this path. Only the explicit
                         // reset flow resolves a corrupt journal (after
                         // preserving it as evidence).
+
                         ErrorMessage =
                             "Local configuration recovery journal is invalid.";
                         return JournalRecoveryStatus.Corrupt;
@@ -1956,6 +1963,7 @@ namespace OpenGate.Server.Configuration
                     // A journal whose payload is not parseable settings
                     // is never installed (defense in depth behind the
                     // HMAC check): treat it as corrupt evidence.
+
                     try
                     {
                         _ = ParseSettings(IntendedContents, out _);
@@ -1975,6 +1983,7 @@ namespace OpenGate.Server.Configuration
                     // successful save whose journal delete failed, then
                     // a later edit), the newer config wins and the
                     // journal is discarded instead of overwriting it.
+
                     if (File.Exists(ConfigPath))
                     {
                         try
@@ -2043,8 +2052,8 @@ namespace OpenGate.Server.Configuration
                             ErrorMessage = Ex.Message;
                             return JournalRecoveryStatus.Blocked;
                         }
-                        RecoveredTransactionId =
-                            JournalTransactionId.Length > 0 ? JournalTransactionId : null;
+                        RecoveredTransactionID =
+                            JournalTransactionID.Length > 0 ? JournalTransactionID : null;
                         try
                         {
                             File.Delete(JournalPath);
@@ -2086,8 +2095,8 @@ namespace OpenGate.Server.Configuration
                         ErrorMessage = Ex.Message;
                         return JournalRecoveryStatus.Blocked;
                     }
-                    RecoveredTransactionId =
-                        JournalTransactionId.Length > 0 ? JournalTransactionId : null;
+                    RecoveredTransactionID =
+                        JournalTransactionID.Length > 0 ? JournalTransactionID : null;
                     try
                     {
                         File.Delete(JournalPath);
@@ -2113,11 +2122,11 @@ namespace OpenGate.Server.Configuration
             string ConfigPath,
             string IntendedContents,
             out string ErrorMessage,
-            out string TransactionId
+            out string TransactionID
         )
         {
             ErrorMessage = string.Empty;
-            if (!TryWriteJournal(ConfigPath, IntendedContents, out TransactionId))
+            if (!TryWriteJournal(ConfigPath, IntendedContents, out TransactionID))
             {
                 ErrorMessage = "Local configuration journal could not be written.";
                 return false;
@@ -2138,6 +2147,7 @@ namespace OpenGate.Server.Configuration
             // Best-effort with retries: a transient lock should not
             // strand the journal; recovery's stale-journal guard covers
             // the residual case where deletion ultimately fails.
+
             for (int Attempt = 0; Attempt < 5; Attempt++)
             {
                 try
@@ -2262,6 +2272,7 @@ namespace OpenGate.Server.Configuration
         // handles (for example file indexing or sync engines) hold the
         // configuration open, so Read is the compatible exclusion mode;
         // our own readers retry across the brief guarded write.
+
         private static ConfigGuardHandle? TryAcquireConfigGuard(string ConfigPath)
         {
             try
@@ -2362,6 +2373,7 @@ namespace OpenGate.Server.Configuration
             // Malformed/hand-edited configs can carry null or client-id-less
             // records; filtering here keeps every consumer fail-closed
             // instead of dereferencing null records in request handlers.
+
             if (Settings.Auth.Clients == null)
             {
                 Settings.Auth.Clients = [];
@@ -2380,6 +2392,7 @@ namespace OpenGate.Server.Configuration
             // Only the defaults are validated: caller-facing maximums were
             // removed (Processor keeps very high anti-crash ceilings), and
             // legacy Max* keys are stripped by the load-time migration.
+
             RequirePositive(Limits.DefaultLineCount, nameof(LimitSettings.DefaultLineCount));
             RequirePositive(Limits.DefaultByteCount, nameof(LimitSettings.DefaultByteCount));
             RequirePositive(
@@ -2469,6 +2482,7 @@ namespace OpenGate.Server.Configuration
                 // Tools.GlobalAccess was removed: unrestricted access is
                 // the default defined by the ReadFile permission values
                 // themselves, so the legacy key is simply stripped.
+
                 List<string> ToolsKeysToRemove = [];
                 foreach (KeyValuePair<string, JsonNode?> Property in ToolsNode)
                 {
@@ -2581,6 +2595,7 @@ namespace OpenGate.Server.Configuration
         // the file stays scannable by eye. Top-level properties are
         // exactly the lines indented by two spaces; nested lines use
         // four or more.
+
         private static string InsertBlankLinesBetweenTopLevelSections(string Json)
         {
             List<string> OutputLines = [];
