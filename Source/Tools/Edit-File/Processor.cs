@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using System.Threading;
 using OpenGate.Server.Configuration;
 using OpenGate.Server.Security;
 
@@ -341,6 +342,46 @@ namespace OpenGate.Tools.EditFile
                 ResultEncoding = GetEncodingName(WriteEncoding);
                 ResultNewlineKind = DetectedNewlineKind;
 
+                if (Mode == "ReplaceRange")
+                {
+                    bool HasByteStart = Request.StartByte != null;
+                    bool HasByteLength = Request.ByteLength != null;
+                    bool HasCharStart = Request.StartCharacter != null;
+                    bool HasCharLength = Request.CharacterLength != null;
+                    if ((HasByteStart || HasByteLength) && (HasCharStart || HasCharLength))
+                    {
+                        throw new EditException(
+                            "InvalidParameters",
+                            "ReplaceRange accepts either byte coordinates (StartByte and ByteLength) or character coordinates (StartCharacter and CharacterLength), not both."
+                        );
+                    }
+                    if (HasByteStart != HasByteLength)
+                    {
+                        throw new EditException(
+                            "InvalidParameters",
+                            "ReplaceRange byte coordinates must be provided as a pair: StartByte and ByteLength."
+                        );
+                    }
+                    if (HasCharStart != HasCharLength)
+                    {
+                        throw new EditException(
+                            "InvalidParameters",
+                            "ReplaceRange character coordinates must be provided as a pair: StartCharacter and CharacterLength."
+                        );
+                    }
+                }
+                if (
+                    Mode == "InsertText"
+                    && Request.StartByte != null
+                    && Request.StartCharacter != null
+                )
+                {
+                    throw new EditException(
+                        "InvalidParameters",
+                        "InsertText accepts either StartByte or StartCharacter as its position anchor, not both."
+                    );
+                }
+
                 if (
                     (
                         Mode == "ReplaceRange"
@@ -393,6 +434,7 @@ namespace OpenGate.Tools.EditFile
                         Request.StartCharacter = CharPosition;
                     }
                     Request.StartByte = null;
+                    Request.ByteLength = null;
                 }
 
                 if (Mode == "MultiOperation")
@@ -527,7 +569,12 @@ namespace OpenGate.Tools.EditFile
             {
                 List<TextLine> OriginalLines = SplitLines(OriginalText);
                 AffectedStartLine = LineOfChar(OriginalLines, OriginalText, AffectedCharStart.Value);
-                AffectedEndLine = LineOfChar(OriginalLines, OriginalText, AffectedCharEnd!.Value);
+                int AffectedEndPosition = AffectedCharEnd!.Value;
+                if (AffectedEndPosition > AffectedCharStart.Value)
+                {
+                    AffectedEndPosition--;
+                }
+                AffectedEndLine = LineOfChar(OriginalLines, OriginalText, AffectedEndPosition);
             }
 
             string? PreviewText = null;
@@ -634,6 +681,56 @@ namespace OpenGate.Tools.EditFile
             internal List<string> Warnings { get; init; } = [];
         }
 
+        // One reference-counted lock entry per canonical target path,
+        // serializing the recheck→replace→verify transaction (see
+        // CommitAtomic). References are incremented under CommitLocksGate
+        // BEFORE waiting on the entry gate, so an entry is removed only
+        // when no holder and no waiter remains; removing on holder exit
+        // alone would let a third committer create a second lock object
+        // for the same path while a waiter still blocks on the old one.
+        private sealed class CommitLockEntry
+        {
+            internal readonly object Gate = new();
+
+            internal int References;
+        }
+
+        private static readonly Dictionary<string, CommitLockEntry> CommitLocksByPath = new(
+            StringComparer.OrdinalIgnoreCase
+        );
+
+        private static readonly object CommitLocksGate = new();
+
+        private static CommitLockEntry AcquireCommitLockEntry(string FinalPath)
+        {
+            lock (CommitLocksGate)
+            {
+                if (!CommitLocksByPath.TryGetValue(FinalPath, out CommitLockEntry? Entry))
+                {
+                    Entry = new CommitLockEntry();
+                    CommitLocksByPath[FinalPath] = Entry;
+                }
+                Entry.References++;
+                return Entry;
+            }
+        }
+
+        private static void ReleaseCommitLockEntry(string FinalPath, CommitLockEntry Entry)
+        {
+            lock (CommitLocksGate)
+            {
+                Entry.References--;
+                if (
+                    Entry.References == 0
+                    && CommitLocksByPath.TryGetValue(FinalPath, out CommitLockEntry? Current)
+                    && ReferenceEquals(Current, Entry)
+                )
+                {
+                    CommitLocksByPath.Remove(FinalPath);
+                }
+            }
+        }
+
         private static CommitResult CommitAtomic(
             string Text2,
             string OriginalFinalPath,
@@ -665,6 +762,9 @@ namespace OpenGate.Tools.EditFile
             bool ClearedReadOnly = false;
             bool WasReadOnly = false;
             bool PreserveArtifacts = false;
+            CommitLockEntry? HeldCommitLockEntry = null;
+            bool HeldCommitLockTaken = false;
+            bool ReplaceAttempted = false;
             try
             {
                 using (FileStream TempStream = new(TempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
@@ -684,6 +784,16 @@ namespace OpenGate.Tools.EditFile
                         "Temporary output verification failed (hash mismatch); the original file was not modified."
                     );
                 }
+                // Serialize recheck→replace→verify per target path. The
+                // deny-write handle below shares Read, so a second
+                // in-process committer could pass its recheck before the
+                // first replaces and both would report Committed while
+                // silently losing one update. Holding this lock across
+                // the transaction makes the loser recheck against the
+                // winner's content and reject cleanly instead.
+                HeldCommitLockEntry = AcquireCommitLockEntry(OriginalFinalPath);
+                Monitor.Enter(HeldCommitLockEntry.Gate);
+                HeldCommitLockTaken = true;
                 if (FileExists)
                 {
                     FileAttributes Attributes = File.GetAttributes(Text2);
@@ -699,7 +809,9 @@ namespace OpenGate.Tools.EditFile
                     // sharing violation instead of silently changing the
                     // file after its fingerprint was verified. Raw
                     // bypassing writers remain a same-user residual,
-                    // caught by post-write hash verification.
+                    // caught by post-write hash verification. In-process
+                    // committers are serialized per path above, because
+                    // this share permits their recheck read.
                     // Commit-state transition: from here until the final
                     // target hash verifies, every failure preserves the
                     // temp and backup artifacts (the backup is the last
@@ -719,10 +831,11 @@ namespace OpenGate.Tools.EditFile
                             OriginalIdentity,
                             Permissions
                         );
+                        ReplaceAttempted = true;
                         Replaced = ReplaceFileW(
-                            Text2,
-                            TempPath,
-                            BackupPath,
+                            ToExtendedLengthPath(Text2),
+                            ToExtendedLengthPath(TempPath),
+                            ToExtendedLengthPath(BackupPath),
                             0,
                             nint.Zero,
                             nint.Zero
@@ -964,6 +1077,10 @@ namespace OpenGate.Tools.EditFile
             }
             finally
             {
+                // Restore the read-only attribute BEFORE releasing the
+                // path lock: a competitor entering during the
+                // cleared-attribute window would see a writable file,
+                // skip its own restore, and permanently drop the flag.
                 if (ClearedReadOnly && WasReadOnly)
                 {
                     try
@@ -979,8 +1096,22 @@ namespace OpenGate.Tools.EditFile
                     }
                     catch (Exception) { }
                 }
-                if (!PreserveArtifacts)
+                if (HeldCommitLockTaken && HeldCommitLockEntry is not null)
                 {
+                    Monitor.Exit(HeldCommitLockEntry.Gate);
+                }
+                if (HeldCommitLockEntry is not null)
+                {
+                    ReleaseCommitLockEntry(OriginalFinalPath, HeldCommitLockEntry);
+                    HeldCommitLockEntry = null;
+                }
+                if (!PreserveArtifacts || !ReplaceAttempted)
+                {
+                    // A failure before the replacement was attempted
+                    // (e.g. a recheck rejection) leaves nothing to
+                    // recover: the backup cannot exist yet, so the temp
+                    // is cleaned as well. Once replacement is attempted,
+                    // preservation stands until the final hash verifies.
                     try
                     {
                         if (File.Exists(TempPath))
@@ -989,14 +1120,17 @@ namespace OpenGate.Tools.EditFile
                         }
                     }
                     catch (Exception) { }
-                    try
+                    if (!PreserveArtifacts)
                     {
-                        if (File.Exists(BackupPath))
+                        try
                         {
-                            File.Delete(BackupPath);
+                            if (File.Exists(BackupPath))
+                            {
+                                File.Delete(BackupPath);
+                            }
                         }
+                        catch (Exception) { }
                     }
-                    catch (Exception) { }
                 }
             }
         }
@@ -1138,7 +1272,10 @@ namespace OpenGate.Tools.EditFile
                 "Patch" => Permissions.AllowPatchEdits,
                 "MultiOperation" => Permissions.AllowMultiOperation,
                 "Bytes" => Permissions.AllowByteEdits,
-                _ => false,
+                _ => throw new EditException(
+                    "InvalidParameters",
+                    $"Mode '{Mode}' is not supported. Supported modes: {string.Join(", ", SupportedModes)}."
+                ),
             };
             if (!Allowed)
             {
@@ -1188,6 +1325,12 @@ namespace OpenGate.Tools.EditFile
                     "Provide either Text or NewBytesHex/NewBytesBase64, not both."
                 );
             }
+            bool HasEmptyBytesPayload =
+                (Request.NewBytesHex != null && string.IsNullOrWhiteSpace(Request.NewBytesHex))
+                || (
+                    Request.NewBytesBase64 != null
+                    && string.IsNullOrWhiteSpace(Request.NewBytesBase64)
+                );
             switch (Mode)
             {
                 case "ReplaceFile":
@@ -1215,8 +1358,23 @@ namespace OpenGate.Tools.EditFile
                             Mode + " Text must not be empty."
                         );
                     }
+                    if (HasEmptyBytesPayload)
+                    {
+                        throw new EditException(
+                            "InvalidParameters",
+                            Mode
+                                + " requires non-empty NewBytesHex/NewBytesBase64 content (an empty binary payload would be a no-op)."
+                        );
+                    }
                     break;
                 case "Bytes":
+                    if (Request.Text != null)
+                    {
+                        throw new EditException(
+                            "InvalidParameters",
+                            "Bytes mode does not accept Text; provide NewBytesHex/NewBytesBase64, or omit Text to delete ByteLength bytes."
+                        );
+                    }
                     if (Request.StartByte == null || Request.ByteLength == null)
                     {
                         throw new EditException(
@@ -1238,11 +1396,11 @@ namespace OpenGate.Tools.EditFile
                             "Bytes mode requires NewBytesHex/NewBytesBase64 or a non-zero ByteLength (delete)."
                         );
                     }
-                    if (!HasBytes && Request.Text != null && Request.ByteLength == 0)
+                    if (HasEmptyBytesPayload && Request.ByteLength == 0)
                     {
                         throw new EditException(
                             "InvalidParameters",
-                            "Bytes mode insertion requires NewBytesHex/NewBytesBase64."
+                            "Bytes mode with zero ByteLength requires non-empty NewBytesHex/NewBytesBase64 content; an empty payload would be a no-op."
                         );
                     }
                     break;
@@ -1398,6 +1556,13 @@ namespace OpenGate.Tools.EditFile
                     }
                 case "ReplaceRange":
                     {
+                        if (Sub.StartByte != null || Sub.ByteLength != null)
+                        {
+                            throw new EditException(
+                                "InvalidParameters",
+                                "ReplaceRange byte coordinates (StartByte/ByteLength) are not supported here; use StartCharacter and CharacterLength."
+                            );
+                        }
                         if (Sub.StartCharacter == null || Sub.CharacterLength == null)
                         {
                             throw new EditException(
@@ -1562,7 +1727,10 @@ namespace OpenGate.Tools.EditFile
                         );
                     }
                     Request Sub = new();
-                    Sub.Mode = GetOptionalString(Element, "mode", Index) ?? "ReplaceText";
+                    Sub.Mode = NormalizeValue(
+                        GetOptionalString(Element, "mode", Index),
+                        "ReplaceText"
+                    );
                     Sub.Text = GetOptionalString(Element, "text", Index);
                     Sub.ReplacementText = GetOptionalString(
                         Element,
@@ -2478,6 +2646,26 @@ namespace OpenGate.Tools.EditFile
                             );
                     }
                 }
+                // A no-newline marker belongs to the preceding body line
+                // even when that line completes the hunk counts (the
+                // marker after the final '+' line is the standard form
+                // for a change at a newline-less EOF): consume it here
+                // so the resolution below applies it uniformly.
+                if (
+                    PatchIndex < PatchLines.Length
+                    && PatchLines[PatchIndex].Length > 0
+                    && PatchLines[PatchIndex][0] == '\\'
+                )
+                {
+                    if (PendingNoNewline)
+                    {
+                        throw InvalidPatch(
+                            $"Hunk {HunkNumber} has consecutive no-newline markers."
+                        );
+                    }
+                    PendingNoNewline = true;
+                    PatchIndex++;
+                }
                 if (PendingNoNewline)
                 {
                     if (LastBodyWasContextOrDelete)
@@ -2787,6 +2975,11 @@ namespace OpenGate.Tools.EditFile
             {
                 return ("UTF16BE", 2, Bytes[..2]);
             }
+            string? BomlessName = PolicyGuard.DetectBomlessEncoding(Bytes);
+            if (BomlessName != null)
+            {
+                return (BomlessName, 0, []);
+            }
             return ("UTF8", 0, []);
         }
 
@@ -2936,6 +3129,7 @@ namespace OpenGate.Tools.EditFile
             }
             int BeforeEnd = Before.Count;
             int AfterEnd = After.Count;
+            int SuffixLines = 0;
             while (
                 BeforeEnd > Prefix
                 && AfterEnd > Prefix
@@ -2945,48 +3139,55 @@ namespace OpenGate.Tools.EditFile
             {
                 BeforeEnd--;
                 AfterEnd--;
+                SuffixLines++;
             }
-            if (BeforeEnd == Before.Count && AfterEnd == After.Count && Prefix >= Before.Count)
+            if (Prefix == Before.Count && Prefix == After.Count)
             {
                 return "(no changes)";
             }
+
             const int ContextLines = 3;
             int ContextBefore = Math.Min(ContextLines, Prefix);
             int DiffStartBefore = Prefix - ContextBefore;
-            int DiffStartAfter = Prefix - ContextBefore;
-            int TrailingContext = Math.Min(ContextLines, Before.Count - BeforeEnd);
+            int DiffStartAfter = DiffStartBefore;
+            int TrailingContext = Math.Min(ContextLines, SuffixLines);
             int DiffEndBefore = BeforeEnd + TrailingContext;
             int DiffEndAfter = AfterEnd + TrailingContext;
             StringBuilder Builder = new();
+            int BeforeRangeCount = DiffEndBefore - DiffStartBefore;
+            int AfterRangeCount = DiffEndAfter - DiffStartAfter;
+            int BeforeRangeStart = BeforeRangeCount == 0 ? DiffStartBefore : DiffStartBefore + 1;
+            int AfterRangeStart = AfterRangeCount == 0 ? DiffStartAfter : DiffStartAfter + 1;
             Builder.Append(
-                $"@@ -{DiffStartBefore + 1},{DiffEndBefore - DiffStartBefore} +{DiffStartAfter + 1},{DiffEndAfter - DiffStartAfter} @@\n"
+                $"@@ -{BeforeRangeStart},{BeforeRangeCount} +{AfterRangeStart},{AfterRangeCount} @@\n"
             );
-            for (int I = DiffStartBefore; I < DiffEndBefore; I++)
+
+            void AppendLine(char PrefixCharacter, TextLine Line)
             {
-                if (I >= Prefix && I < BeforeEnd)
+                Builder.Append(PrefixCharacter).Append(Line.Content).Append('\n');
+                if (Line.Terminator.Length == 0)
                 {
-                    Builder.Append('-').Append(Before[I].Content).Append('\n');
-                    if (Before[I].Terminator.Length == 0)
-                    {
-                        Builder.Append("\\ No newline at end of file\n");
-                    }
-                }
-                else
-                {
-                    Builder.Append(' ').Append(Before[I].Content).Append('\n');
+                    Builder.Append("\\ No newline at end of file\n");
                 }
             }
-            for (int I = DiffStartAfter; I < DiffEndAfter; I++)
+
+            for (int I = DiffStartBefore; I < Prefix; I++)
             {
-                if (I >= Prefix && I < AfterEnd)
-                {
-                    Builder.Append('+').Append(After[I].Content).Append('\n');
-                    if (After[I].Terminator.Length == 0)
-                    {
-                        Builder.Append("\\ No newline at end of file\n");
-                    }
-                }
+                AppendLine(' ', Before[I]);
             }
+            for (int I = Prefix; I < BeforeEnd; I++)
+            {
+                AppendLine('-', Before[I]);
+            }
+            for (int I = Prefix; I < AfterEnd; I++)
+            {
+                AppendLine('+', After[I]);
+            }
+            for (int I = BeforeEnd; I < DiffEndBefore; I++)
+            {
+                AppendLine(' ', Before[I]);
+            }
+
             string Diff = Builder.ToString();
             const string TruncatedSuffix = "\n... (preview truncated)";
             if (Diff.Length > MaxChars)
@@ -3121,6 +3322,25 @@ namespace OpenGate.Tools.EditFile
                 "CR" => "CR",
                 _ => Text,
             };
+        }
+
+        // ReplaceFileW is a raw Win32 call: unlike the managed File APIs
+        // used everywhere else in the commit pipeline, it rejects paths
+        // longer than MAX_PATH unless they carry the extended-length
+        // prefix. Convert all three replacement paths unconditionally.
+        private static string ToExtendedLengthPath(string PathValue)
+        {
+            if (
+                PathValue.StartsWith(@"\\?\", StringComparison.OrdinalIgnoreCase)
+                || PathValue.StartsWith(@"\\.\", StringComparison.OrdinalIgnoreCase)
+            )
+            {
+                return PathValue;
+            }
+            string FullPath = Path.GetFullPath(PathValue);
+            return FullPath.StartsWith(@"\\", StringComparison.Ordinal)
+                ? @"\\?\UNC\" + FullPath[2..]
+                : @"\\?\" + FullPath;
         }
 
         [LibraryImport("kernel32.dll", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
