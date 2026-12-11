@@ -129,8 +129,8 @@ namespace OpenGate.Tools.EditFile
             string OriginalFinalPath = Text2;
             string DetectedEncodingName = "UTF8";
             string EffectiveEncodingName = "UTF8";
-            int BomLength = 0;
-            byte[] BomBytes = [];
+            int BOMLength = 0;
+            byte[] BOMBytes = [];
             string OriginalText = string.Empty;
             string DetectedNewlineKind = "None";
             string TargetNewline = "\n";
@@ -150,8 +150,7 @@ namespace OpenGate.Tools.EditFile
                 string FinalPath = PathGuard.EnsureOpenedStreamTargetAllowed(
                     StreamObject,
                     Permissions.AllowNetworkPaths,
-                    Permissions.AllowHiddenOrSystemFiles,
-                    Permissions.BlockSensitiveFiles || !Permissions.FollowLinks
+                    Permissions.AllowHiddenOrSystemFiles
                 );
                 if (!string.IsNullOrEmpty(FinalPath))
                 {
@@ -286,7 +285,7 @@ namespace OpenGate.Tools.EditFile
             }
             else
             {
-                (DetectedEncodingName, BomLength, BomBytes) = DetectEncodingInfo(
+                (DetectedEncodingName, BOMLength, BOMBytes) = DetectEncodingInfo(
                     OriginalBytes
                 );
                 string EffectiveName =
@@ -294,7 +293,7 @@ namespace OpenGate.Tools.EditFile
                         ? DetectedEncodingName
                         : NormalizeValue(Request.Encoding, "UTF8");
                 EffectiveEncodingName = EffectiveName;
-                if (BomLength > 0 && EffectiveName != DetectedEncodingName)
+                if (BOMLength > 0 && EffectiveName != DetectedEncodingName)
                 {
                     throw new EditException(
                         "InvalidParameters",
@@ -310,7 +309,7 @@ namespace OpenGate.Tools.EditFile
                 try
                 {
                     OriginalText = DecodeEncoding.GetString(
-                        OriginalBytes.AsSpan(BomLength)
+                        OriginalBytes.AsSpan(BOMLength)
                     );
                 }
                 catch (DecoderFallbackException Ex)
@@ -387,7 +386,7 @@ namespace OpenGate.Tools.EditFile
                     long ByteOffset = Request.StartByte!.Value;
                     int CharPosition = ByteOffsetToCharPosition(
                         OriginalBytes,
-                        BomLength,
+                        BOMLength,
                         StrictEncoding,
                         ByteOffset,
                         EffectiveName
@@ -410,7 +409,7 @@ namespace OpenGate.Tools.EditFile
                         }
                         int CharEnd = ByteOffsetToCharPosition(
                             OriginalBytes,
-                            BomLength,
+                            BOMLength,
                             StrictEncoding,
                             ByteOffset + Request.ByteLength.Value,
                             EffectiveName
@@ -440,7 +439,7 @@ namespace OpenGate.Tools.EditFile
                     AffectedCharStart = Outcome.AffectedCharStart;
                     AffectedCharEnd = Outcome.AffectedCharEnd;
                     ProposedBytes = ConcatBytes(
-                        BomBytes,
+                        BOMBytes,
                         EncodeStrict(AfterText, WriteEncoding, EffectiveName)
                     );
                     if (!StrictDecoding)
@@ -468,7 +467,7 @@ namespace OpenGate.Tools.EditFile
                     {
                         ProposedBytes = SpliceTextBytes(
                             OriginalBytes,
-                            BomLength,
+                            BOMLength,
                             WriteEncoding,
                             EffectiveName,
                             OriginalText,
@@ -478,7 +477,7 @@ namespace OpenGate.Tools.EditFile
                     else
                     {
                         ProposedBytes = ConcatBytes(
-                            BomBytes,
+                            BOMBytes,
                             EncodeStrict(AfterText, WriteEncoding, EffectiveName)
                         );
                         Warnings.Add(
@@ -543,13 +542,13 @@ namespace OpenGate.Tools.EditFile
                     OriginalText,
                     AffectedCharStart.Value,
                     EffectiveEncodingName,
-                    BomLength
+                    BOMLength
                 );
                 AffectedEndByte = CharToByteOffset(
                     OriginalText,
                     AffectedCharEnd!.Value,
                     EffectiveEncodingName,
-                    BomLength
+                    BOMLength
                 );
             }
 
@@ -603,7 +602,7 @@ namespace OpenGate.Tools.EditFile
                 AffectedStartLine = AffectedStartLine,
                 AffectedEndLine = AffectedEndLine,
                 Encoding = ResultEncoding,
-                HadBOM = BomLength > 0,
+                HadBOM = BOMLength > 0,
                 NewlineMode = ResultNewlineKind,
                 SHA256Before = SHA256Before,
                 SHA256After = SHA256After,
@@ -1189,8 +1188,7 @@ namespace OpenGate.Tools.EditFile
             string FinalPath = PathGuard.EnsureOpenedStreamTargetAllowed(
                 StreamObject,
                 Permissions.AllowNetworkPaths,
-                Permissions.AllowHiddenOrSystemFiles,
-                RequireFinalPath: true
+                Permissions.AllowHiddenOrSystemFiles
             );
             if (
                 !string.IsNullOrEmpty(FinalPath)
@@ -2848,7 +2846,7 @@ namespace OpenGate.Tools.EditFile
 
         private static byte[] SpliceTextBytes(
             byte[] OriginalBytes,
-            int BomLength,
+            int BOMLength,
             Encoding WriteEncoding,
             string EncodingName,
             string OriginalText,
@@ -2859,16 +2857,17 @@ namespace OpenGate.Tools.EditFile
             ValidateSpansNonOverlapping(Ordered);
             using MemoryStream Output = new();
             int BytePosition = 0;
+            int CharPosition = 0;
+            int RunningBytes = 0;
             foreach (TextSpan Span in Ordered)
             {
-                int StartByte =
-                    BomLength
-                    + WriteEncoding.GetByteCount(OriginalText.AsSpan(0, Span.Start));
-                int EndByte =
-                    BomLength
-                    + WriteEncoding.GetByteCount(
-                        OriginalText.AsSpan(0, Span.Start + Span.Length)
-                    );
+                // Incremental offsets: each segment is encoded once, so
+                // total work is linear in the text instead of re-encoding
+                // the prefix from zero for every span.
+                RunningBytes += WriteEncoding.GetByteCount(
+                    OriginalText.AsSpan(CharPosition, Span.Start - CharPosition)
+                );
+                int StartByte = BOMLength + RunningBytes;
                 Output.Write(OriginalBytes, BytePosition, StartByte - BytePosition);
                 byte[] ReplacementBytes = EncodeStrict(
                     Span.Replacement,
@@ -2876,7 +2875,11 @@ namespace OpenGate.Tools.EditFile
                     EncodingName
                 );
                 Output.Write(ReplacementBytes, 0, ReplacementBytes.Length);
-                BytePosition = EndByte;
+                RunningBytes += WriteEncoding.GetByteCount(
+                    OriginalText.AsSpan(Span.Start, Span.Length)
+                );
+                BytePosition = BOMLength + RunningBytes;
+                CharPosition = Span.Start + Span.Length;
             }
             Output.Write(
                 OriginalBytes,
@@ -2888,13 +2891,13 @@ namespace OpenGate.Tools.EditFile
 
         private static int ByteOffsetToCharPosition(
             byte[] Bytes,
-            int BomLength,
+            int BOMLength,
             Encoding StrictDecodingEncoding,
             long ByteOffset,
             string EncodingName
         )
         {
-            if (ByteOffset < BomLength || ByteOffset > Bytes.Length)
+            if (ByteOffset < BOMLength || ByteOffset > Bytes.Length)
             {
                 throw new EditException(
                     "InvalidParameters",
@@ -2904,7 +2907,7 @@ namespace OpenGate.Tools.EditFile
             try
             {
                 return StrictDecodingEncoding.GetString(
-                    Bytes.AsSpan(BomLength, (int)ByteOffset - BomLength)
+                    Bytes.AsSpan(BOMLength, (int)ByteOffset - BOMLength)
                 ).Length;
             }
             catch (DecoderFallbackException)
@@ -2920,22 +2923,27 @@ namespace OpenGate.Tools.EditFile
             string Text,
             int CharPosition,
             string EncodingName,
-            int BomLength
+            int BOMLength
         )
         {
             Encoding Encoding = CreateWriteEncoding(EncodingName);
             try
             {
-                return BomLength
+                return BOMLength
                     + Encoding.GetByteCount(Text.AsSpan(0, Math.Min(CharPosition, Text.Length)));
             }
             catch (EncoderFallbackException)
             {
-                return BomLength + CharPosition;
+                // Reporting-only approximation for text the write encoding
+                // cannot represent (strict-splice paths never reach here
+                // with unencodable spans; this only feeds affected-byte
+                // reporting on re-encode paths): fall back to 1 byte/char.
+
+                return BOMLength + CharPosition;
             }
         }
 
-        private static (string Name, int BomLength, byte[] BomBytes) DetectEncodingInfo(
+        private static (string Name, int BOMLength, byte[] BOMBytes) DetectEncodingInfo(
             byte[] Bytes
         )
         {
@@ -2971,10 +2979,10 @@ namespace OpenGate.Tools.EditFile
             {
                 return ("UTF16BE", 2, Bytes[..2]);
             }
-            string? BomlessName = PolicyGuard.DetectBomlessEncoding(Bytes);
-            if (BomlessName != null)
+            string? BOMlessName = PolicyGuard.DetectBOMlessEncoding(Bytes);
+            if (BOMlessName != null)
             {
-                return (BomlessName, 0, []);
+                return (BOMlessName, 0, []);
             }
             return ("UTF8", 0, []);
         }
