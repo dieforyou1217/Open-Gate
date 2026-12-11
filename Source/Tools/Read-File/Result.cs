@@ -75,6 +75,7 @@ namespace OpenGate.Tools.ReadFile
         // Indexes (into the formatted line list) of emitted match lines.
         // Internal only: used to recount delivered matches after
         // output-limit truncation without serializing into the schema.
+
         internal List<int>? MatchLineIndexes { get; set; }
 
         [Description("SHA-256 hash of the full file, when requested.")]

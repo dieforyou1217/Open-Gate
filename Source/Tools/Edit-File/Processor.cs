@@ -13,13 +13,9 @@ namespace OpenGate.Tools.EditFile
     internal static partial class Processor
     {
         private const long AbsoluteMaxEditBytes = 512L * 1024 * 1024;
-
         private const int AbsoluteMaxReplacements = 100000;
-
         private const int AbsoluteMaxOperations = 1000;
-
         private const int DefaultMaxReplacements = 1000;
-
         private const int AbsoluteMaxOutputCharacters = 8000000;
 
         // ReplaceFileW is called with flags=0: REPLACEFILE_WRITE_THROUGH
@@ -36,36 +32,29 @@ namespace OpenGate.Tools.EditFile
         private sealed class TextSpan(int Start, int Length, string Replacement)
         {
             internal int Start { get; } = Start;
-
             internal int Length { get; } = Length;
-
             internal string Replacement { get; } = Replacement;
         }
 
         private sealed class TextEditOutcome
         {
             internal required string NewText { get; init; }
-
             internal long MatchesFound { get; init; }
-
             internal long ReplacementsMade { get; init; }
-
             internal int? AffectedCharStart { get; init; }
-
             internal int? AffectedCharEnd { get; init; }
 
             // Original-text spans for byte-exact splicing (single
             // operations only; null for multi-operation/patch-wide
             // results that re-encode the full text).
+
             internal List<TextSpan>? Spans { get; init; }
         }
 
         private sealed class TextLine
         {
             internal required string Content { get; init; }
-
             internal required string Terminator { get; init; }
-
             internal int StartChar { get; init; }
         }
 
@@ -181,7 +170,7 @@ namespace OpenGate.Tools.EditFile
                         "initial",
                         StreamObject,
                         out string FileIdentity,
-                        out DateTime LastWriteUtc,
+                        out DateTime LastWriteUTC,
                         out int IdentityNativeError
                     )
                 )
@@ -189,7 +178,7 @@ namespace OpenGate.Tools.EditFile
                     throw CreateIdentityFailure(IdentityNativeError);
                 }
                 OriginalIdentity = FileIdentity;
-                OriginalMtime = LastWriteUtc;
+                OriginalMtime = LastWriteUTC;
                 OriginalNativeError = IdentityNativeError;
                 if (
                     !PolicyGuard.TryGetHandleMetadata(
@@ -511,6 +500,7 @@ namespace OpenGate.Tools.EditFile
             );
 
             // Expected-original fingerprint gate.
+
             string? Expected = Request.ExpectedOriginalSHA256?.Trim().ToLowerInvariant();
             if (Expected != null && Expected.Length > 0)
             {
@@ -641,15 +631,15 @@ namespace OpenGate.Tools.EditFile
             Warnings.AddRange(commit.Warnings);
             if (Request.IncludeMetadata)
             {
-                Result.CreatedUTC = commit.CreatedUtc?.ToString(
+                Result.CreatedUTC = commit.CreatedUTC?.ToString(
                     "O",
                     CultureInfo.InvariantCulture
                 );
-                Result.LastModifiedUTC = commit.LastWriteUtc?.ToString(
+                Result.LastModifiedUTC = commit.LastWriteUTC?.ToString(
                     "O",
                     CultureInfo.InvariantCulture
                 );
-                Result.LastAccessUTC = commit.LastAccessUtc?.ToString(
+                Result.LastAccessUTC = commit.LastAccessUTC?.ToString(
                     "O",
                     CultureInfo.InvariantCulture
                 );
@@ -667,17 +657,11 @@ namespace OpenGate.Tools.EditFile
         private sealed class CommitResult
         {
             internal bool AtomicReplaceUsed { get; init; }
-
             internal bool MetadataPreserved { get; init; }
-
-            internal DateTime? CreatedUtc { get; init; }
-
-            internal DateTime? LastWriteUtc { get; init; }
-
-            internal DateTime? LastAccessUtc { get; init; }
-
+            internal DateTime? CreatedUTC { get; init; }
+            internal DateTime? LastWriteUTC { get; init; }
+            internal DateTime? LastAccessUTC { get; init; }
             internal bool? IsReadOnly { get; init; }
-
             internal List<string> Warnings { get; init; } = [];
         }
 
@@ -688,10 +672,10 @@ namespace OpenGate.Tools.EditFile
         // when no holder and no waiter remains; removing on holder exit
         // alone would let a third committer create a second lock object
         // for the same path while a waiter still blocks on the old one.
+
         private sealed class CommitLockEntry
         {
             internal readonly object Gate = new();
-
             internal int References;
         }
 
@@ -791,6 +775,7 @@ namespace OpenGate.Tools.EditFile
                 // silently losing one update. Holding this lock across
                 // the transaction makes the loser recheck against the
                 // winner's content and reject cleanly instead.
+
                 HeldCommitLockEntry = AcquireCommitLockEntry(OriginalFinalPath);
                 Monitor.Enter(HeldCommitLockEntry.Gate);
                 HeldCommitLockTaken = true;
@@ -817,6 +802,7 @@ namespace OpenGate.Tools.EditFile
                     // temp and backup artifacts (the backup is the last
                     // known-good original and must survive even a
                     // post-write verification failure).
+
                     PreserveArtifacts = true;
                     bool Replaced;
                     int ReplaceError;
@@ -848,6 +834,7 @@ namespace OpenGate.Tools.EditFile
                         // inspect the actual states first (documented
                         // ReplaceFile failure modes can leave the target
                         // and replacement under changed names).
+
                         string? TargetHash = TryHashFileIfExists(Text2);
                         if (
                             string.Equals(TargetHash, SHA256After, StringComparison.Ordinal)
@@ -909,6 +896,7 @@ namespace OpenGate.Tools.EditFile
 #if DEBUG
                     // Deterministic post-replacement failure injection
                     // for recovery regression tests (failures only).
+
                     string? PostVerifySpec = Environment.GetEnvironmentVariable(
                         "OPEN_GATE_EDIT_TEST_FAILURES"
                     )?.Trim();
@@ -960,10 +948,11 @@ namespace OpenGate.Tools.EditFile
                 // hash verifies, the transaction is unverified and the
                 // backup (last known-good original) must survive every
                 // failure path below.
+
                 string FinalHash;
-                DateTime? CreatedUtc = null;
-                DateTime? LastWriteUtc = null;
-                DateTime? LastAccessUtc = null;
+                DateTime? CreatedUTC = null;
+                DateTime? LastWriteUTC = null;
+                DateTime? LastAccessUTC = null;
                 bool? FinalIsReadOnly = null;
                 try
                 {
@@ -984,9 +973,9 @@ namespace OpenGate.Tools.EditFile
                             )
                         )
                         {
-                            CreatedUtc = Created;
-                            LastWriteUtc = Written;
-                            LastAccessUtc = Accessed;
+                            CreatedUTC = Created;
+                            LastWriteUTC = Written;
+                            LastAccessUTC = Accessed;
                             FinalIsReadOnly = IsReadOnly;
                         }
                     }
@@ -1025,6 +1014,7 @@ namespace OpenGate.Tools.EditFile
                 }
                 // Final target verified: the transaction is committed
                 // and backup/temp cleanup may proceed.
+
                 PreserveArtifacts = false;
                 List<string> CommitWarnings = [];
                 bool MetadataPreserved = FileExists;
@@ -1068,9 +1058,9 @@ namespace OpenGate.Tools.EditFile
                 {
                     AtomicReplaceUsed = FileExists,
                     MetadataPreserved = MetadataPreserved,
-                    CreatedUtc = CreatedUtc,
-                    LastWriteUtc = LastWriteUtc,
-                    LastAccessUtc = LastAccessUtc,
+                    CreatedUTC = CreatedUTC,
+                    LastWriteUTC = LastWriteUTC,
+                    LastAccessUTC = LastAccessUTC,
                     IsReadOnly = FinalIsReadOnly,
                     Warnings = CommitWarnings,
                 };
@@ -1081,6 +1071,7 @@ namespace OpenGate.Tools.EditFile
                 // path lock: a competitor entering during the
                 // cleared-attribute window would see a writable file,
                 // skip its own restore, and permanently drop the flag.
+
                 if (ClearedReadOnly && WasReadOnly)
                 {
                     try
@@ -1112,6 +1103,7 @@ namespace OpenGate.Tools.EditFile
                     // recover: the backup cannot exist yet, so the temp
                     // is cleaned as well. Once replacement is attempted,
                     // preservation stands until the final hash verifies.
+
                     try
                     {
                         if (File.Exists(TempPath))
@@ -1411,6 +1403,7 @@ namespace OpenGate.Tools.EditFile
         {
             // Validation happens in the caller pipeline before this is
             // reached for commit paths; keep precise failures here too.
+
             if (Request.NewBytesHex != null)
             {
                 string Hex = Request.NewBytesHex.Trim();
@@ -1636,7 +1629,7 @@ namespace OpenGate.Tools.EditFile
             string TargetNewline
         )
         {
-            List<Request> Operations = ParseOperationsJson(Request.OperationsJson);
+            List<Request> Operations = ParseOperationsJSON(Request.OperationsJSON);
             string Current = OriginalText;
             long TotalMatches = 0;
             long TotalReplacements = 0;
@@ -1648,7 +1641,7 @@ namespace OpenGate.Tools.EditFile
                 {
                     throw new EditException(
                         "InvalidParameters",
-                        $"OperationsJson entries cannot use mode {Sub.Mode}; nested multi-operation, whole-file replacement, and byte operations must run as single operations."
+                        $"OperationsJSON entries cannot use mode {Sub.Mode}; nested multi-operation, whole-file replacement, and byte operations must run as single operations."
                     );
                 }
                 TextEditOutcome Outcome = ApplyTextOperation(
@@ -1685,25 +1678,25 @@ namespace OpenGate.Tools.EditFile
             };
         }
 
-        private static List<Request> ParseOperationsJson(string? OperationsJson)
+        private static List<Request> ParseOperationsJSON(string? OperationsJSON)
         {
-            if (string.IsNullOrWhiteSpace(OperationsJson))
+            if (string.IsNullOrWhiteSpace(OperationsJSON))
             {
                 throw new EditException(
                     "InvalidParameters",
-                    "MultiOperation mode requires OperationsJson containing a JSON array of operations."
+                    "MultiOperation mode requires OperationsJSON containing a JSON array of operations."
                 );
             }
             JsonDocument Document;
             try
             {
-                Document = JsonDocument.Parse(OperationsJson);
+                Document = JsonDocument.Parse(OperationsJSON);
             }
             catch (JsonException Ex)
             {
                 throw new EditException(
                     "InvalidParameters",
-                    "OperationsJson is not valid JSON: " + Ex.Message
+                    "OperationsJSON is not valid JSON: " + Ex.Message
                 );
             }
             using (Document)
@@ -1712,7 +1705,7 @@ namespace OpenGate.Tools.EditFile
                 {
                     throw new EditException(
                         "InvalidParameters",
-                        "OperationsJson must be a JSON array of operation objects."
+                        "OperationsJSON must be a JSON array of operation objects."
                     );
                 }
                 List<Request> Operations = [];
@@ -1723,7 +1716,7 @@ namespace OpenGate.Tools.EditFile
                     {
                         throw new EditException(
                             "InvalidParameters",
-                            $"OperationsJson[{Index}] must be an object."
+                            $"OperationsJSON[{Index}] must be an object."
                         );
                     }
                     Request Sub = new();
@@ -1748,7 +1741,7 @@ namespace OpenGate.Tools.EditFile
                     Sub.CharacterLength = GetOptionalInt64(Element, "characterLength", Index);
                     Sub.StartByte = GetOptionalInt64(Element, "startByte", Index);
                     Sub.ByteLength = GetOptionalInt64(Element, "byteLength", Index);
-                    Sub.LineEditsJson = GetOptionalString(Element, "lineEditsJson", Index);
+                    Sub.LineEditsJSON = GetOptionalString(Element, "lineEditsJson", Index);
                     Sub.PatchText = GetOptionalString(Element, "patchText", Index);
                     Sub.MaxReplacements = GetOptionalInt32(Element, "maxReplacements", Index);
                     Sub.InsertPosition = GetOptionalString(Element, "insertPosition", Index) ?? "After";
@@ -1756,7 +1749,7 @@ namespace OpenGate.Tools.EditFile
                     {
                         throw new EditException(
                             "InvalidParameters",
-                            $"OperationsJson[{Index}] byte content is not supported inside MultiOperation; use Bytes mode as a single operation."
+                            $"OperationsJSON[{Index}] byte content is not supported inside MultiOperation; use Bytes mode as a single operation."
                         );
                     }
                     Operations.Add(Sub);
@@ -1766,14 +1759,14 @@ namespace OpenGate.Tools.EditFile
                 {
                     throw new EditException(
                         "InvalidParameters",
-                        "OperationsJson must contain at least one operation."
+                        "OperationsJSON must contain at least one operation."
                     );
                 }
                 if (Operations.Count > AbsoluteMaxOperations)
                 {
                     throw new EditException(
                         "InvalidParameters",
-                        $"OperationsJson contains {Operations.Count} operations, exceeding the maximum of {AbsoluteMaxOperations} per transaction."
+                        $"OperationsJSON contains {Operations.Count} operations, exceeding the maximum of {AbsoluteMaxOperations} per transaction."
                     );
                 }
                 return Operations;
@@ -1794,7 +1787,7 @@ namespace OpenGate.Tools.EditFile
             {
                 throw new EditException(
                     "InvalidParameters",
-                    $"OperationsJson[{Index}].{Name} must be a string."
+                    $"OperationsJSON[{Index}].{Name} must be a string."
                 );
             }
             return Value.GetString();
@@ -1816,7 +1809,7 @@ namespace OpenGate.Tools.EditFile
             }
             throw new EditException(
                 "InvalidParameters",
-                $"OperationsJson[{Index}].{Name} must be a boolean."
+                $"OperationsJSON[{Index}].{Name} must be a boolean."
             );
         }
 
@@ -1830,7 +1823,7 @@ namespace OpenGate.Tools.EditFile
             {
                 throw new EditException(
                     "InvalidParameters",
-                    $"OperationsJson[{Index}].{Name} must be an integer in Int32 range."
+                    $"OperationsJSON[{Index}].{Name} must be an integer in Int32 range."
                 );
             }
             return Result;
@@ -1846,7 +1839,7 @@ namespace OpenGate.Tools.EditFile
             {
                 throw new EditException(
                     "InvalidParameters",
-                    $"OperationsJson[{Index}].{Name} must be an integer."
+                    $"OperationsJSON[{Index}].{Name} must be an integer."
                 );
             }
             return Result;
@@ -2107,6 +2100,7 @@ namespace OpenGate.Tools.EditFile
             // StartByte anchor is resolved by the caller into
             // StartCharacter before reaching this core (byte offsets
             // must align to character boundaries in the decoded text).
+
             throw new EditException(
                 "InvalidParameters",
                 "InsertText StartByte must be resolved to a character position by the caller."
@@ -2250,7 +2244,7 @@ namespace OpenGate.Tools.EditFile
             string TargetNewline
         )
         {
-            List<LineEdit> Edits = ParseLineEdits(Sub.LineEditsJson);
+            List<LineEdit> Edits = ParseLineEdits(Sub.LineEditsJSON);
             List<TextLine> Lines = SplitLines(Text);
             // Line-oriented edits keep line structure: replacement and
             // insertion text that does not end with a terminator gains
@@ -2258,6 +2252,7 @@ namespace OpenGate.Tools.EditFile
             // lines never merge accidentally. Append (at EOF) stays
             // verbatim. Effective terminator = the configured target,
             // falling back to the file's dominant convention.
+
             string EffectiveTerminator =
                 TargetNewline.Length > 0
                     ? TargetNewline
@@ -2312,7 +2307,7 @@ namespace OpenGate.Tools.EditFile
                         {
                             throw new EditException(
                                 "InvalidParameters",
-                                $"LineEditsJson insert startLine must be between 1 and {Lines.Count + 1}."
+                                $"LineEditsJSON insert startLine must be between 1 and {Lines.Count + 1}."
                             );
                         }
                         int InsertAt =
@@ -2362,7 +2357,7 @@ namespace OpenGate.Tools.EditFile
             {
                 throw new EditException(
                     "InvalidParameters",
-                    $"LineEditsJson {Edit.Action} range [{Edit.StartLine}, {Edit.EndLine}] is outside the file (1..{LineCount})."
+                    $"LineEditsJSON {Edit.Action} range [{Edit.StartLine}, {Edit.EndLine}] is outside the file (1..{LineCount})."
                 );
             }
         }
@@ -2370,33 +2365,30 @@ namespace OpenGate.Tools.EditFile
         private sealed class LineEdit
         {
             internal required string Action { get; init; }
-
             internal int StartLine { get; init; }
-
             internal int EndLine { get; init; }
-
             internal string? Text { get; init; }
         }
 
-        private static List<LineEdit> ParseLineEdits(string? LineEditsJson)
+        private static List<LineEdit> ParseLineEdits(string? LineEditsJSON)
         {
-            if (string.IsNullOrWhiteSpace(LineEditsJson))
+            if (string.IsNullOrWhiteSpace(LineEditsJSON))
             {
                 throw new EditException(
                     "InvalidParameters",
-                    "EditLines mode requires LineEditsJson containing a JSON array of line edits."
+                    "EditLines mode requires LineEditsJSON containing a JSON array of line edits."
                 );
             }
             JsonDocument Document;
             try
             {
-                Document = JsonDocument.Parse(LineEditsJson);
+                Document = JsonDocument.Parse(LineEditsJSON);
             }
             catch (JsonException Ex)
             {
                 throw new EditException(
                     "InvalidParameters",
-                    "LineEditsJson is not valid JSON: " + Ex.Message
+                    "LineEditsJSON is not valid JSON: " + Ex.Message
                 );
             }
             using (Document)
@@ -2405,7 +2397,7 @@ namespace OpenGate.Tools.EditFile
                 {
                     throw new EditException(
                         "InvalidParameters",
-                        "LineEditsJson must be a JSON array of edit objects."
+                        "LineEditsJSON must be a JSON array of edit objects."
                     );
                 }
                 List<LineEdit> Edits = [];
@@ -2416,7 +2408,7 @@ namespace OpenGate.Tools.EditFile
                     {
                         throw new EditException(
                             "InvalidParameters",
-                            $"LineEditsJson[{Index}] must be an object."
+                            $"LineEditsJSON[{Index}] must be an object."
                         );
                     }
                     string Action =
@@ -2426,7 +2418,7 @@ namespace OpenGate.Tools.EditFile
                     {
                         throw new EditException(
                             "InvalidParameters",
-                            $"LineEditsJson[{Index}].action '{Action}' is not supported. Supported values: replace, insert, delete, append, prepend."
+                            $"LineEditsJSON[{Index}].action '{Action}' is not supported. Supported values: replace, insert, delete, append, prepend."
                         );
                     }
                     int? StartLine = GetOptionalInt32(Element, "startLine", Index);
@@ -2437,35 +2429,35 @@ namespace OpenGate.Tools.EditFile
                     {
                         throw new EditException(
                             "InvalidParameters",
-                            $"LineEditsJson[{Index}] {Action} does not accept startLine/endLine."
+                            $"LineEditsJSON[{Index}] {Action} does not accept startLine/endLine."
                         );
                     }
                     if (!IsAppendPrepend && StartLine == null)
                     {
                         throw new EditException(
                             "InvalidParameters",
-                            $"LineEditsJson[{Index}] {Action} requires startLine."
+                            $"LineEditsJSON[{Index}] {Action} requires startLine."
                         );
                     }
                     if (Action == "replace" && EditText == null)
                     {
                         throw new EditException(
                             "InvalidParameters",
-                            $"LineEditsJson[{Index}] replace requires text."
+                            $"LineEditsJSON[{Index}] replace requires text."
                         );
                     }
                     if (Action == "insert" && EditText == null)
                     {
                         throw new EditException(
                             "InvalidParameters",
-                            $"LineEditsJson[{Index}] insert requires text."
+                            $"LineEditsJSON[{Index}] insert requires text."
                         );
                     }
                     if (IsAppendPrepend && EditText == null)
                     {
                         throw new EditException(
                             "InvalidParameters",
-                            $"LineEditsJson[{Index}] {Action} requires text."
+                            $"LineEditsJSON[{Index}] {Action} requires text."
                         );
                     }
                     Edits.Add(
@@ -2483,7 +2475,7 @@ namespace OpenGate.Tools.EditFile
                 {
                     throw new EditException(
                         "InvalidParameters",
-                        "LineEditsJson must contain at least one edit."
+                        "LineEditsJSON must contain at least one edit."
                     );
                 }
                 return Edits;
@@ -2536,6 +2528,7 @@ namespace OpenGate.Tools.EditFile
                 // running delta from earlier hunks. A zero-count new
                 // range addresses the line before the change; a normal
                 // range addresses its first new line (1-based).
+
                 int ExpectedNewStart =
                     NewCount == 0
                         ? HunkLineIndex + Delta
@@ -2590,6 +2583,7 @@ namespace OpenGate.Tools.EditFile
                         {
                             // Trim the terminator appended for the
                             // previous added line.
+
                             if (
                                 TargetNewline.Length > 0
                                 && Output.Length >= TargetNewline.Length
@@ -2651,6 +2645,7 @@ namespace OpenGate.Tools.EditFile
                 // marker after the final '+' line is the standard form
                 // for a change at a newline-less EOF): consume it here
                 // so the resolution below applies it uniformly.
+
                 if (
                     PatchIndex < PatchLines.Length
                     && PatchLines[PatchIndex].Length > 0
@@ -2711,6 +2706,7 @@ namespace OpenGate.Tools.EditFile
         )
         {
             // @@ -oldStart[,oldCount] +newStart[,newCount] @@ [section]
+
             string[] Parts = Line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
             if (Parts.Length < 4 || Parts[0] != "@@" || Parts[3] != "@@")
             {
@@ -3328,6 +3324,7 @@ namespace OpenGate.Tools.EditFile
         // used everywhere else in the commit pipeline, it rejects paths
         // longer than MAX_PATH unless they carry the extended-length
         // prefix. Convert all three replacement paths unconditionally.
+
         private static string ToExtendedLengthPath(string PathValue)
         {
             if (

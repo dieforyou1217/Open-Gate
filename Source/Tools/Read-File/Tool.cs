@@ -72,6 +72,7 @@ namespace OpenGate.Tools.ReadFile
         // behind a generic "An error occurred invoking 'Read-File'."
         // result, discarding the actual cause. This CallTool filter runs
         // before binding and reports the precise problem instead.
+
         internal static readonly McpRequestFilter<
             CallToolRequestParams,
             CallToolResult
@@ -129,6 +130,7 @@ namespace OpenGate.Tools.ReadFile
             // (see Request): values outside an Int32 parameter's range
             // would otherwise pass this Int64 check and fail later in
             // MCP binding behind a generic invocation error.
+
             string[] Int32Fields =
             [
                 "StartLine",
@@ -399,6 +401,7 @@ namespace OpenGate.Tools.ReadFile
                 // — including file-not-found — as INVALID_ARGUMENT at the
                 // client, disguising filesystem errors as malformed
                 // client input.
+
                 return new CallToolResult
                 {
                     IsError = true,

@@ -18,16 +18,12 @@ namespace OpenGate.Tools.ReadFile
         // so a single read can never exhaust memory or hang the server.
         // Caller-facing maximums were removed; the configured defaults in
         // LimitSettings still paginate typical calls.
+
         private const int AbsoluteMaxLineCount = 1_000_000;
-
         private const int AbsoluteMaxByteCount = 8_388_608;
-
         private const long AbsoluteMaxScanBytes = 536_870_912L;
-
         private const int AbsoluteMaxOutputCharacters = 8_000_000;
-
         private const int AbsoluteMaxMatches = 100_000;
-
         private const int AbsoluteMaxContextLines = 1000;
 
         internal static Result Execute(Request Request, ServerSettings Settings)
@@ -40,6 +36,7 @@ namespace OpenGate.Tools.ReadFile
             // Permissions. Windows ACLs still apply at open time, the
             // tool on/off switch in Tool.Execute still applies, and
             // resource limits above still paginate results.
+
             ReadFilePermissionSettings Permissions =
                 Settings.ReadFile
                 ?? throw new InvalidOperationException("Local configuration is invalid.");
@@ -93,6 +90,7 @@ namespace OpenGate.Tools.ReadFile
             // directory as a directory), not as a permissions block: the
             // guard cannot verify aliases of a file that does not exist
             // and would otherwise misreport both cases.
+
             if (Directory.Exists(Text2))
             {
                 throw new InvalidOperationException(
@@ -126,13 +124,14 @@ namespace OpenGate.Tools.ReadFile
             // available, so size/timestamps describe the same file
             // object the content is read from, even if the path is
             // replaced mid-request.
+
             bool HasHandleMetadata = PolicyGuard.TryGetHandleMetadata(
                 "initial",
                 StreamObject,
                 out long HandleSize,
-                out DateTime? HandleCreatedUtc,
-                out DateTime? HandleLastWriteUtc,
-                out DateTime? HandleLastAccessUtc,
+                out DateTime? HandleCreatedUTC,
+                out DateTime? HandleLastWriteUTC,
+                out DateTime? HandleLastAccessUTC,
                 out bool? HandleIsReadOnly,
                 out int HandleMetadataNativeError,
                 out string? HandleMetadataFailureDetail
@@ -146,6 +145,7 @@ namespace OpenGate.Tools.ReadFile
                 // whatever the path points at now — potentially a
                 // different file object than the stream supplying the
                 // content.
+
                 throw CreateHandleSizeFailure(
                     HandleMetadataNativeError,
                     HandleMetadataFailureDetail
@@ -197,23 +197,24 @@ namespace OpenGate.Tools.ReadFile
                     // Handle size is authoritative whenever the handle
                     // information was read; timestamps enrich per-field
                     // and stay null when that native value is invalid.
-                    if (HandleCreatedUtc.HasValue)
+
+                    if (HandleCreatedUTC.HasValue)
                     {
-                        Result.CreatedUTC = HandleCreatedUtc.Value.ToString(
+                        Result.CreatedUTC = HandleCreatedUTC.Value.ToString(
                             "O",
                             CultureInfo.InvariantCulture
                         );
                     }
-                    if (HandleLastWriteUtc.HasValue)
+                    if (HandleLastWriteUTC.HasValue)
                     {
-                        Result.LastModifiedUTC = HandleLastWriteUtc.Value.ToString(
+                        Result.LastModifiedUTC = HandleLastWriteUTC.Value.ToString(
                             "O",
                             CultureInfo.InvariantCulture
                         );
                     }
-                    if (HandleLastAccessUtc.HasValue)
+                    if (HandleLastAccessUTC.HasValue)
                     {
-                        Result.LastAccessUTC = HandleLastAccessUtc.Value.ToString(
+                        Result.LastAccessUTC = HandleLastAccessUTC.Value.ToString(
                             "O",
                             CultureInfo.InvariantCulture
                         );
@@ -250,6 +251,7 @@ namespace OpenGate.Tools.ReadFile
         // Snapshot integrity failures carry their own category so the
         // classifier never misattributes concurrent filesystem changes
         // or identity failures to invalid user input.
+
         private sealed class SnapshotException : InvalidOperationException
         {
             internal SnapshotException(string Category, string Message)
@@ -279,6 +281,7 @@ namespace OpenGate.Tools.ReadFile
             {
                 // A serialization failure must never be reported as a
                 // configuration or file error (see ClassifyError).
+
                 throw new ResponseSerializationException(Ex);
             }
             CallToolResult.IsError = false;
@@ -290,6 +293,7 @@ namespace OpenGate.Tools.ReadFile
         // configuration, parameters, decoding, response construction, or
         // an unknown internal fault). Messages keep their established
         // leading text and add the known cause plus a recovery action.
+
         internal static (string Category, string Message) ClassifyError(Exception ExceptionObject)
         {
             const string ConfigurationMessage =
@@ -361,6 +365,7 @@ namespace OpenGate.Tools.ReadFile
             // ERROR_SHARING_VIOLATION (32) / ERROR_LOCK_VIOLATION (33): the
             // file is open elsewhere with incompatible sharing, so the
             // cause is contention, not a generic read failure.
+
             if (NativeCode is 32 or 33)
             {
                 return (
@@ -666,6 +671,7 @@ namespace OpenGate.Tools.ReadFile
                         // truncated result would point at a line the same
                         // budget can never reach: fail with the exact
                         // budget that makes progress instead.
+
                         throw new InvalidOperationException(
                             $"MaxScanBytes ({Num3}) is too small to scan the next complete line; "
                             + $"raise MaxScanBytes to at least {Num7} and retry with the same StartLine."
@@ -694,6 +700,7 @@ namespace OpenGate.Tools.ReadFile
                         // Reaching an explicit EndLine bound completes
                         // the requested range; only a LineCount-window
                         // cut counts as truncation.
+
                         if (
                             !(Request.EndLine.HasValue && Num8 >= Request.EndLine.Value)
                         )
@@ -926,6 +933,7 @@ namespace OpenGate.Tools.ReadFile
                             // remaining budget — otherwise drained lines
                             // are read back truncated/empty (the budget
                             // check below still bounds scan work).
+
                             long LineBudget =
                                 LineStartByte < Request.ScanStartByte
                                     ? Math.Max(
@@ -963,6 +971,7 @@ namespace OpenGate.Tools.ReadFile
                                 // before-context queue so the first match
                                 // in this segment gets its own preceding
                                 // context.
+
                                 if (ContextBeforeLines > 0)
                                 {
                                     Queue.Enqueue((Num4, Text3));
@@ -983,6 +992,7 @@ namespace OpenGate.Tools.ReadFile
                                     // cursor would not advance: fail with
                                     // the exact budget that makes progress
                                     // instead of returning a stuck cursor.
+
                                     long MinimumScanBytes =
                                         (LineStartByte - Request.ScanStartByte) + LineBytes;
                                     throw new InvalidOperationException(
@@ -1041,6 +1051,7 @@ namespace OpenGate.Tools.ReadFile
                                     // the next emitted match gets its own
                                     // preceding lines (adjacent matches
                                     // are context for each other).
+
                                     Num5 = 0;
                                     Queue.Enqueue((Num4, Text3));
                                     while (Queue.Count > ContextBeforeLines)
@@ -1112,6 +1123,7 @@ namespace OpenGate.Tools.ReadFile
                         // snapshot. (A writer that changes and restores
                         // everything mid-scan remains the documented
                         // same-user residual.)
+
                         if (
                             !PolicyGuard.TryGetHandleIdentity(
                                 "postscan",
@@ -1141,6 +1153,7 @@ namespace OpenGate.Tools.ReadFile
                             // Size could not be re-established at all:
                             // that is a size failure, not evidence the
                             // file changed during the search.
+
                             throw CreateHandleSizeFailure(
                                 PostScanMetadataNativeError,
                                 PostScanMetadataFailureDetail
@@ -1739,6 +1752,7 @@ namespace OpenGate.Tools.ReadFile
             // Fill loop: a single Read may return fewer than 4 bytes
             // before EOF on some filesystems (network redirectors,
             // filter drivers), which would misdetect multi-byte BOMs.
+
             int Num = 0;
             int ReadTotal = 0;
             for (; ReadTotal < Array.Length; ReadTotal += Num)
@@ -1769,6 +1783,7 @@ namespace OpenGate.Tools.ReadFile
             }
             // No BOM: fall back to the shared conservative BOM-less
             // pattern check over a leading sample before defaulting UTF-8.
+
             _ = StreamObject.Seek(0L, SeekOrigin.Begin);
             byte[] Sample = new byte[1024];
             int SampleTotal = 0;
@@ -1865,6 +1880,7 @@ namespace OpenGate.Tools.ReadFile
                 // and '\n', back off the lone '\r' so the returned text
                 // ends at a complete line (or at the line's last
                 // character, whose terminator is then excluded whole).
+
                 if (
                     Num2 > 0
                     && Num2 < Result.Content.Length
@@ -1921,6 +1937,7 @@ namespace OpenGate.Tools.ReadFile
                     // a fragment. When not even one complete line fits,
                     // fail with the exact minimum instead of returning a
                     // partial line whose continuation repeats it.
+
                     int MinimumCharacters = Result.Content.Length;
                     for (int Index = 0; Index < Result.Content.Length; Index++)
                     {
@@ -1995,6 +2012,7 @@ namespace OpenGate.Tools.ReadFile
                     // line-number prefix, or half of a CRLF pair. A
                     // candidate already ending exactly at a line
                     // terminator is complete as-is and is not trimmed.
+
                     if (
                         Num2 < Result.Content.Length
                         && Num2 > 0
@@ -2016,6 +2034,7 @@ namespace OpenGate.Tools.ReadFile
                     // A candidate that ends exactly at the last character
                     // of a line (separator excluded) also counts that
                     // line as complete.
+
                     string Candidate = Result.Content[..Num2];
                     int CompleteLines;
                     if (Candidate.EndsWith('\n'))
@@ -2047,6 +2066,7 @@ namespace OpenGate.Tools.ReadFile
                         // MaxOutputCharacters and retries with the same
                         // continuation state, losing and duplicating
                         // nothing.
+
                         int MinimumCharacters = Result.Content.Length;
                         if (Result.MatchLineIndexes is { Count: > 0 })
                         {
@@ -2078,6 +2098,7 @@ namespace OpenGate.Tools.ReadFile
                     // flagged truncation (EOF reached exactly at the
                     // match cap), yet selected-but-undelivered matches
                     // remain whenever content was cut here.
+
                     Result.NextMatchOffset = Request.MatchOffset + DeliveredMatches;
                 }
                 Result.Content = Result.Content[..Num2];
@@ -2113,6 +2134,7 @@ namespace OpenGate.Tools.ReadFile
             // belonging to another file or search from an actual
             // modification of this file. Identity retrieval failure
             // aborts issuance (fail closed).
+
             long Position = StreamObject.Position;
             try
             {
@@ -2121,7 +2143,7 @@ namespace OpenGate.Tools.ReadFile
                         "presnapshot",
                         StreamObject,
                         out string FileIdentity,
-                        out DateTime LastWriteUtc,
+                        out DateTime LastWriteUTC,
                         out int IdentityNativeError
                     )
                 )
@@ -2129,6 +2151,7 @@ namespace OpenGate.Tools.ReadFile
                     // Never issue a trusted snapshot backed by placeholder
                     // identity values: without a verifiable handle
                     // identity the continuation guarantees cannot be made.
+
                     throw CreateIdentityFailure(IdentityNativeError);
                 }
                 if (
@@ -2176,6 +2199,7 @@ namespace OpenGate.Tools.ReadFile
                     // [AbsoluteMaxScanBytes, FileSize - 1 MiB), never from
                     // the absolute file midpoint (which lies inside the
                     // already-hashed prefix for files under 1 GiB).
+
                     long TailStart = Math.Max(AbsoluteMaxScanBytes, PreSize - (1L << 20));
                     long GapLength = TailStart - AbsoluteMaxScanBytes;
                     if (GapLength > 0)
@@ -2205,6 +2229,7 @@ namespace OpenGate.Tools.ReadFile
                 // Path identity is case-insensitive on Windows: casing
                 // variants of the same path must not read as a
                 // different file.
+
                 string PathHash = Convert.ToHexString(
                     SHA256.HashData(
                         Encoding.UTF8.GetBytes(FullPath.ToUpperInvariant())
@@ -2215,6 +2240,7 @@ namespace OpenGate.Tools.ReadFile
                 // between pages changes line boundaries and the
                 // ScanStartByte coordinate system, so it is a
                 // different search, not a continuation.
+
                 string SearchHash = Convert.ToHexString(
                     SHA256.HashData(
                         Encoding.UTF8.GetBytes(
@@ -2251,6 +2277,7 @@ namespace OpenGate.Tools.ReadFile
                     // Size could not be re-established at all: that is
                     // a size failure, not evidence the file changed
                     // during snapshot construction.
+
                     throw CreateHandleSizeFailure(
                         PostMetadataNativeError,
                         PostMetadataFailureDetail
@@ -2263,7 +2290,7 @@ namespace OpenGate.Tools.ReadFile
                         FileIdentity,
                         StringComparison.OrdinalIgnoreCase
                     )
-                    || PostMtime.Ticks != LastWriteUtc.Ticks
+                    || PostMtime.Ticks != LastWriteUTC.Ticks
                 )
                 {
                     throw new SnapshotException(
@@ -2271,7 +2298,7 @@ namespace OpenGate.Tools.ReadFile
                         "The file changed during snapshot construction, so no snapshot was issued for this file. Restart pagination from MatchOffset 0 and ScanStartByte 0 without SearchSnapshot."
                     );
                 }
-                string MtimePart = LastWriteUtc.Ticks.ToString("X", CultureInfo.InvariantCulture);
+                string MtimePart = LastWriteUTC.Ticks.ToString("X", CultureInfo.InvariantCulture);
                 return $"{PreSize}:{ContentHash}:{PathHash}:{SearchHash}:{MtimePart}:{FileIdentity}";
             }
             finally
@@ -2293,6 +2320,7 @@ namespace OpenGate.Tools.ReadFile
             // read before the region is complete (premature EOF from a
             // concurrent truncation) aborts snapshot issuance instead of
             // hashing a partial region under the original size.
+
             _ = StreamObject.Seek(Start, SeekOrigin.Begin);
             long Remaining = Length;
             while (Remaining > 0)
@@ -2319,6 +2347,7 @@ namespace OpenGate.Tools.ReadFile
         // could not be read from the handle. Preserve the native cause
         // (Win32 code and/or the failing operation) so size and
         // identity failures stay distinguishable.
+
         private static SnapshotException CreateHandleSizeFailure(
             int NativeError,
             string? FailureDetail
@@ -2353,6 +2382,7 @@ namespace OpenGate.Tools.ReadFile
         // before snapshot construction hashes up to the scan ceiling.
         // Full classification (including legacy-downgrade refusal)
         // still happens in ValidateSearchSnapshot.
+
         private static bool IsSyntacticallyValidSnapshot(string Supplied)
         {
             string[] Parts = Supplied.Split(':');
@@ -2393,6 +2423,7 @@ namespace OpenGate.Tools.ReadFile
         // truncated to drop identity components — are refused as
         // downgrades, never silently validated with weaker guarantees.
         // Every refusal is a hard error: no partial or mixed results.
+
         private static void ValidateSearchSnapshot(string? Supplied, string CurrentSnapshot)
         {
             if (string.IsNullOrEmpty(Supplied))
@@ -2491,6 +2522,7 @@ namespace OpenGate.Tools.ReadFile
         // 504911232000000000 (hex 0701CE1722770000) before serialization.
         // Comparison is numeric, so case and leading-zero padding
         // normalize instead of mismatching as changed files.
+
         private static bool TryParseSnapshotTicks(string Value, out ulong Ticks)
         {
             Ticks = 0;

@@ -84,6 +84,7 @@ namespace OpenGate.Tools.EditFile
         // binding and reports the precise problem. Scope enforcement
         // runs first: Edit-File requires either trusted loopback or a
         // token granted the mcp:write scope, on every invocation.
+
         internal static readonly McpRequestFilter<
             CallToolRequestParams,
             CallToolResult
@@ -119,6 +120,53 @@ namespace OpenGate.Tools.EditFile
                                 IsError = true,
                                 Content = [new TextContentBlock { Text = Problem }],
                             };
+                        }
+                    }
+                    // Legacy argument-name aliases: the binder is
+                    // case-sensitive, and OperationsJSON/LineEditsJSON
+                    // were spelled OperationsJson/LineEditsJson before
+                    // the acronym-casing rename. Accept both spellings.
+
+                    if (
+                        Context.Params?.Name == "Edit-File"
+                        && Context.Params.Arguments is { } CallArguments
+                    )
+                    {
+                        foreach (
+                            (
+                                string LegacyName,
+                                string CurrentName
+                            ) in new[]
+                            {
+                                ("OperationsJson", "OperationsJSON"),
+                                ("LineEditsJson", "LineEditsJSON"),
+                            }
+                        )
+                        {
+                            if (
+                                CallArguments.TryGetValue(LegacyName, out JsonElement LegacyValue)
+                                && !CallArguments.ContainsKey(CurrentName)
+                            )
+                            {
+                                try
+                                {
+                                    CallArguments.Remove(LegacyName);
+                                    CallArguments[CurrentName] = LegacyValue;
+                                }
+                                catch (NotSupportedException)
+                                {
+                                    Dictionary<string, JsonElement> Copy = new(
+                                        CallArguments,
+                                        StringComparer.Ordinal
+                                    )
+                                    {
+                                        [CurrentName] = LegacyValue,
+                                    };
+                                    Copy.Remove(LegacyName);
+                                    Context.Params.Arguments = Copy;
+                                    CallArguments = Copy;
+                                }
+                            }
                         }
                     }
                     string? ArgumentProblem = ValidateArguments(Context.Params);
@@ -206,8 +254,8 @@ namespace OpenGate.Tools.EditFile
                 "SearchText",
                 "NewBytesHex",
                 "NewBytesBase64",
-                "LineEditsJson",
-                "OperationsJson",
+                "LineEditsJSON",
+                "OperationsJSON",
                 "PatchText",
                 "ExpectedOriginalSHA256",
             ];
@@ -369,11 +417,11 @@ namespace OpenGate.Tools.EditFile
             [Description(
                 "JSON array of line edits for EditLines mode. Each item: {action: replace|insert|delete|append|prepend, startLine, endLine?, text?} with 1-based lines referring to the original file. Overlapping ranges are rejected."
             )]
-                string? LineEditsJson = null,
+                string? LineEditsJSON = null,
             [Description(
                 "JSON array of operation objects for MultiOperation mode, applied in order as one transaction. Each item accepts the same fields as this tool's parameters by camelCase name (mode, text, replacementText, searchText, occurrence, occurrenceIndex, insertPosition, caseSensitive, wholeWord, lineNumber, startCharacter, characterLength, startByte, byteLength, newBytesHex, newBytesBase64, lineEditsJson, patchText, maxReplacements). Byte content, ReplaceFile, Bytes, and nested MultiOperation are not supported inside a multi-operation."
             )]
-                string? OperationsJson = null,
+                string? OperationsJSON = null,
             [Description(
                 "Unified diff for Patch mode. Context and deleted lines must match the file exactly at the hunk positions."
             )]
@@ -451,8 +499,8 @@ namespace OpenGate.Tools.EditFile
                         ByteLength = ByteLength,
                         NewBytesHex = NewBytesHex,
                         NewBytesBase64 = NewBytesBase64,
-                        LineEditsJson = LineEditsJson,
-                        OperationsJson = OperationsJson,
+                        LineEditsJSON = LineEditsJSON,
+                        OperationsJSON = OperationsJSON,
                         PatchText = PatchText,
                         MaxReplacements = MaxReplacements,
                         ExpectedOriginalSHA256 = ExpectedOriginalSHA256,
