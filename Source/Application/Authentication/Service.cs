@@ -90,8 +90,9 @@ namespace OpenGate.Authentication
         private const int PreviousTokenGraceMinutes = 10;
 
         // Plaintext owner secret known for this session only (generated
-        // at tunnel start or supplied via OPEN_GATE_ACCESS_SECRET). Never
-        // persisted: only its SHA-256 hash is stored in configuration.
+        // at tunnel start or supplied via OPEN_GATE_ACCESS_SECRET). The
+        // plaintext itself is never stored directly: configuration holds
+        // its SHA-256 hash plus a DPAPI-encrypted copy for session restore.
 
         private static volatile string? SessionOwnerSecret;
         private static volatile bool OwnerSecretHashKnown;
@@ -1408,10 +1409,12 @@ namespace OpenGate.Authentication
             // which would discard the secret requirement entirely.
 
             string LegacyMethod = "none";
+            bool Matched = false;
             SettingsUpdateResult Updated = SettingsLoader.UpdateSettings(Settings =>
             {
                 if (Settings.Auth.RegisteredClientID == ClientID)
                 {
+                    Matched = true;
                     LegacyMethod = string.IsNullOrEmpty(
                         Settings.Auth.RegisteredClientSecretHash
                     )
@@ -1425,6 +1428,15 @@ namespace OpenGate.Authentication
                     ];
                 }
             });
+            if (!Matched)
+            {
+                // The registration changed under us (e.g. owner-secret
+                // rotation cleared it): caching a guessed method for a
+                // client that no longer matches would misdirect later
+                // authentication, so fail without caching anything.
+
+                return false;
+            }
             if (Updated.Status != SettingsUpdateStatus.Updated)
             {
                 App.Warning(

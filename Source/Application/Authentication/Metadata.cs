@@ -18,13 +18,14 @@ namespace OpenGate.Authentication
         // connect when discovery does not declare
         // client_id_metadata_document_supported. The document is
         // fetched server-side, so fetching is hardened like any
-        // attacker-influenced URL: HTTPS on port 443 only, no
-        // redirects, public-IP-only connections (validated at connect
-        // time, defeating DNS rebinding), a 5-second timeout, and a
-        // 64 KiB response cap. Only "none" (public client) auth can
-        // succeed end to end; secret-based methods fail closed in
-        // AuthenticateClient because no secret can be known from a
-        // public document.
+        // attacker-influenced URL: HTTPS on port 443 only, at most
+        // three redirects (each revalidated the same way), public-IP-only
+        // connections (validated at connect time, defeating DNS
+        // rebinding), a 5-second timeout, and a 64 KiB response cap.
+        // Public ("none") clients authenticate by client_id alone, and
+        // private_key_jwt clients by assertion against the document's
+        // JWKS; secret-based methods fail closed in AuthenticateClient
+        // because no secret can be known from a public document.
 
         private sealed class Metadata
         {
@@ -324,6 +325,18 @@ namespace OpenGate.Authentication
                     DateTime.UtcNow.AddMinutes(10L),
                     Info
                 );
+                if (CIMDClientCache.Count > 512)
+                {
+                    foreach (
+                        KeyValuePair<string, (DateTime ExpiresUTC, Metadata Info)> Stale in CIMDClientCache
+                    )
+                    {
+                        if (Stale.Value.ExpiresUTC <= DateTime.UtcNow)
+                        {
+                            _ = CIMDClientCache.TryRemove(Stale.Key, out _);
+                        }
+                    }
+                }
                 return true;
             }
             catch (Exception Ex)
@@ -588,7 +601,7 @@ namespace OpenGate.Authentication
         > CIMDClientCacheJwks = new();
 
         private static readonly ConcurrentDictionary<string, DateTime>
-            SeenClientAssertionIds = new();
+            SeenClientAssertionIDs = new();
 
         // Verifies a private_key_jwt client assertion (RFC 7523 + JWT
         // profile): RS256 signature against the client's published
@@ -652,13 +665,13 @@ namespace OpenGate.Authentication
                     ErrorDescription = "Client signing keys unavailable.";
                     return false;
                 }
-                using RSA? Rsa = FindRsaKey(JwksJSON, Kid);
-                if (Rsa == null)
+                using RSA? RSA = FindRSAKey(JwksJSON, Kid);
+                if (RSA == null)
                 {
                     ErrorDescription = "Client signing key not found.";
                     return false;
                 }
-                bool Verified = Rsa.VerifyData(
+                bool Verified = RSA.VerifyData(
                     Encoding.ASCII.GetBytes(Parts[0] + "." + Parts[1]),
                     Signature,
                     HashAlgorithmName.SHA256,
@@ -721,21 +734,34 @@ namespace OpenGate.Authentication
                     ErrorDescription = "Client assertion issued in the future.";
                     return false;
                 }
+                if (
+                    Payload.TryGetProperty("nbf", out JsonElement NbfElement)
+                    && NbfElement.TryGetInt64(out long Nbf)
+                    && Nbf > Now + 60
+                )
+                {
+                    ErrorDescription = "Client assertion is not yet valid.";
+                    return false;
+                }
                 string? Jti = GetStringClaim(Payload, "jti");
                 if (!string.IsNullOrEmpty(Jti))
                 {
                     foreach (
-                        KeyValuePair<string, DateTime> Seen in SeenClientAssertionIds
+                        KeyValuePair<string, DateTime> Seen in SeenClientAssertionIDs
                     )
                     {
                         if (Seen.Value < DateTime.UtcNow)
                         {
-                            _ = SeenClientAssertionIds.TryRemove(Seen.Key, out _);
+                            _ = SeenClientAssertionIDs.TryRemove(Seen.Key, out _);
                         }
                     }
+                    // Replay key includes the client: jti values are only
+                    // unique per issuer, so two clients using the same
+                    // jti must not collide (or block each other).
+
                     if (
-                        !SeenClientAssertionIds.TryAdd(
-                            Jti,
+                        !SeenClientAssertionIDs.TryAdd(
+                            Info.ClientID + "\n" + Jti,
                             DateTimeOffset.FromUnixTimeSeconds(Exp).UtcDateTime
                         )
                     )
@@ -815,6 +841,18 @@ namespace OpenGate.Authentication
                     DateTime.UtcNow.AddMinutes(10L),
                     Json
                 );
+                if (CIMDClientCacheJwks.Count > 512)
+                {
+                    foreach (
+                        KeyValuePair<string, (DateTime ExpiresUTC, string JwksJSON)> Stale in CIMDClientCacheJwks
+                    )
+                    {
+                        if (Stale.Value.ExpiresUTC <= DateTime.UtcNow)
+                        {
+                            _ = CIMDClientCacheJwks.TryRemove(Stale.Key, out _);
+                        }
+                    }
+                }
                 return Json;
             }
             catch (Exception)
@@ -823,7 +861,7 @@ namespace OpenGate.Authentication
             }
         }
 
-        private static RSA? FindRsaKey(string JwksJSON, string? Kid)
+        private static RSA? FindRSAKey(string JwksJSON, string? Kid)
         {
             try
             {
@@ -838,7 +876,7 @@ namespace OpenGate.Authentication
                 {
                     return null;
                 }
-                List<JsonElement> RsaKeys = [];
+                List<JsonElement> RSAKeys = [];
                 foreach (JsonElement Key in Keys.EnumerateArray())
                 {
                     if (
@@ -848,13 +886,13 @@ namespace OpenGate.Authentication
                         && GetStringClaim(Key, "e") != null
                     )
                     {
-                        RsaKeys.Add(Key.Clone());
+                        RSAKeys.Add(Key.Clone());
                     }
                 }
                 JsonElement? Selected = null;
                 if (Kid != null)
                 {
-                    foreach (JsonElement Key in RsaKeys)
+                    foreach (JsonElement Key in RSAKeys)
                     {
                         if (GetStringClaim(Key, "kid") == Kid)
                         {
@@ -867,23 +905,23 @@ namespace OpenGate.Authentication
                         return null;
                     }
                 }
-                else if (RsaKeys.Count == 1)
+                else if (RSAKeys.Count == 1)
                 {
-                    Selected = RsaKeys[0];
+                    Selected = RSAKeys[0];
                 }
                 if (Selected == null)
                 {
                     return null;
                 }
-                RSA Rsa = RSA.Create();
-                Rsa.ImportParameters(
+                RSA RSA = RSA.Create();
+                RSA.ImportParameters(
                     new RSAParameters
                     {
                         Modulus = Base64URLDecode(GetStringClaim(Selected.Value, "n")!),
                         Exponent = Base64URLDecode(GetStringClaim(Selected.Value, "e")!),
                     }
                 );
-                return Rsa;
+                return RSA;
             }
             catch (Exception)
             {

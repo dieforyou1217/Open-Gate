@@ -513,7 +513,20 @@ namespace OpenGate.Authentication
                 "/oauth/authorize",
                 async (HttpContext Context) =>
                 {
-                    IFormCollection Form = await Context.Request.ReadFormAsync();
+                    IFormCollection Form;
+                    try
+                    {
+                        Form = await Context.Request.ReadFormAsync();
+                    }
+                    catch (BadHttpRequestException)
+                    {
+                        // Malformed form body: continue with an empty form
+                        // so the validations below reject it as a missing
+                        // client_id instead of an unhandled 400 page.
+                        Form = new FormCollection(
+                            new Dictionary<string, Microsoft.Extensions.Primitives.StringValues>()
+                        );
+                    }
                     string ClientID = Form["client_id"].ToString();
                     string RedirectURI = Form["redirect_uri"].ToString();
                     string State = Form["state"].ToString();

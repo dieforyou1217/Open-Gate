@@ -46,10 +46,19 @@ namespace OpenGate.Authentication
                     Dictionary<string, string> Values = new(StringComparer.Ordinal);
                     if (Context.Request.HasFormContentType)
                     {
-                        IFormCollection Form = await Context.Request.ReadFormAsync();
-                        foreach (KeyValuePair<string, Microsoft.Extensions.Primitives.StringValues> Pair in Form)
+                        try
                         {
-                            Values[Pair.Key] = Pair.Value.ToString();
+                            IFormCollection Form = await Context.Request.ReadFormAsync();
+                            foreach (KeyValuePair<string, Microsoft.Extensions.Primitives.StringValues> Pair in Form)
+                            {
+                                Values[Pair.Key] = Pair.Value.ToString();
+                            }
+                        }
+                        catch (BadHttpRequestException)
+                        {
+                            // Malformed form body: fall through with no
+                            // values so the request fails as a clean
+                            // unsupported_grant_type JSON error below.
                         }
                     }
                     else if (
