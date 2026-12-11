@@ -20,7 +20,7 @@ namespace OpenGate.Server.Security
                 throw new InvalidOperationException("Path contains invalid characters.");
             }
             string EffectivePath = AllowNetworkPaths
-                ? RewriteExtendedUncPrefix(InputPath)
+                ? RewriteExtendedUNCPrefix(InputPath)
                 : InputPath;
             if (IsDevicePath(EffectivePath))
             {
@@ -126,7 +126,7 @@ namespace OpenGate.Server.Security
             }
         }
 
-        private static string RewriteExtendedUncPrefix(string InputPath)
+        private static string RewriteExtendedUNCPrefix(string InputPath)
         {
             // Extended-length UNC forms ("\\?\UNC\server\share\...") are
             // legitimate network paths, not device paths. When network
@@ -326,8 +326,7 @@ namespace OpenGate.Server.Security
         internal static string EnsureOpenedStreamTargetAllowed(
             FileStream Stream,
             bool AllowNetworkPaths,
-            bool AllowHiddenOrSystemFiles,
-            bool RequireFinalPath = false
+            bool AllowHiddenOrSystemFiles
         )
         {
             // The final path is always resolved: device/ADS/reserved-name
@@ -497,7 +496,7 @@ namespace OpenGate.Server.Security
 
         private static string NormalizeFinalPath(string FinalPath)
         {
-            string NormalizedPath = RewriteExtendedUncPrefix(FinalPath);
+            string NormalizedPath = RewriteExtendedUNCPrefix(FinalPath);
             if (
                 NormalizedPath.StartsWith(@"\\?\", StringComparison.Ordinal)
                 || NormalizedPath.StartsWith("//?/", StringComparison.Ordinal)

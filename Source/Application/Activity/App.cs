@@ -47,10 +47,10 @@ namespace OpenGate.Activity
         private const int MaxMessageLength = 2000;
 
         // Log/detail text is rendered into notices and the footer;
-        // strip terminal control sequences (ESC/OSC and other C0/C1
-        // controls except tab) so message content — which can include
-        // client/server-influenced error text — cannot spoof terminal
-        // output when displayed.
+        // strip terminal control sequences (C0/C1 controls except tab)
+        // and Unicode bidi/format controls so message content — which
+        // can include client/server-influenced error text — cannot
+        // spoof terminal output when displayed.
 
         internal static string SanitizeTerminalText(string Text)
         {
@@ -60,7 +60,14 @@ namespace OpenGate.Activity
                 char Character = Chars[I];
                 if (
                     Character is not '\t'
-                    && (Character < ' ' || Character is '\u007f' or '\u009b')
+                    && (
+                        Character < ' '
+                        || Character is '\u007f' or '\u009b'
+                        || Character is >= '\u0080' and <= '\u009f'
+                        || Character is '\u00ad' or '\u200e' or '\u200f' or '\ufeff'
+                        || Character is >= '\u202a' and <= '\u202e'
+                        || Character is >= '\u2066' and <= '\u2069'
+                    )
                 )
                 {
                     Chars[I] = '?';
