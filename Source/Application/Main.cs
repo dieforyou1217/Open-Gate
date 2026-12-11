@@ -340,7 +340,7 @@ namespace OpenGate
                 // (16 chars), insert/delete/range/regex/patch (17),
                 // replace file/text (18), network paths (19),
                 // append/prepend (20), block sensitive (21),
-                // multi-operation (22), hidden/system (25), follow
+                // multi-operation (21), hidden/system (25), follow
                 // links (29).
 
                 switch (OptionKey)

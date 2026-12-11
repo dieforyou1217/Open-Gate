@@ -381,6 +381,35 @@ namespace OpenGate.Menu
                 int LastWidth = Painter.SafeWindowWidth();
                 int LastHeight = Painter.SafeWindowHeight();
                 long LastOptionsRefreshTick = Environment.TickCount64;
+                // Resize renders are debounced: terminal size reports
+                // can flap during window creation, drag-resize, and
+                // scrollbar appearance, and re-rendering on every flap
+                // makes the menu visibly churn. A new size must hold
+                // steady for 250 ms before it is applied.
+
+                int PendingWidth = LastWidth;
+                int PendingHeight = LastHeight;
+                long PendingSinceTick = Environment.TickCount64;
+                bool PendingSizeSettled()
+                {
+                    int Width = Painter.SafeWindowWidth();
+                    int Height = Painter.SafeWindowHeight();
+                    if (Width == LastWidth && Height == LastHeight)
+                    {
+                        PendingWidth = Width;
+                        PendingHeight = Height;
+                        PendingSinceTick = Environment.TickCount64;
+                        return false;
+                    }
+                    if (Width != PendingWidth || Height != PendingHeight)
+                    {
+                        PendingWidth = Width;
+                        PendingHeight = Height;
+                        PendingSinceTick = Environment.TickCount64;
+                        return false;
+                    }
+                    return Environment.TickCount64 - PendingSinceTick >= 250;
+                }
                 bool ActivateSelected(out Option? ActivatedOption)
                 {
                     ActivatedOption = null;
@@ -433,6 +462,14 @@ namespace OpenGate.Menu
                     {
                         return false;
                     }
+                    // Mouse reports use screen (viewport) coordinates;
+                    // OptionRows and OwnerSecretRow are buffer rows from
+                    // Console.CursorTop. When the buffer is scrolled
+                    // (content taller than the window), the two differ
+                    // by the scroll offset and clicks would land rows
+                    // away from their targets.
+
+                    int BufferMouseY = Mouse.MouseY + Painter.SafeWindowTop();
                     bool ControlPressed =
                         (
                             Mouse.ControlKeyState
@@ -441,7 +478,7 @@ namespace OpenGate.Menu
                     if (
                         ControlPressed
                         && Painter.OwnerSecretRow >= 0
-                        && Mouse.MouseY == Painter.OwnerSecretRow
+                        && BufferMouseY == Painter.OwnerSecretRow
                     )
                     {
                         // Ctrl+click on the Owner Secret footer line copies
@@ -456,7 +493,7 @@ namespace OpenGate.Menu
                         Render(Num, CurrentOptions);
                         return false;
                     }
-                    int ClickedIndex = OptionRows.IndexOf(Mouse.MouseY);
+                    int ClickedIndex = OptionRows.IndexOf(BufferMouseY);
                     if (ClickedIndex < 0)
                     {
                         return false;
@@ -475,15 +512,13 @@ namespace OpenGate.Menu
                         && RecordsAvailable > 0;
                     if (!HasRecord)
                     {
-                        // Poll the terminal size so a resize re-renders
-                        // immediately; input records are read below.
+                        // Poll the terminal size so a settled resize
+                        // re-renders; input records are read below.
 
-                        int Width = Painter.SafeWindowWidth();
-                        int Height = Painter.SafeWindowHeight();
-                        if (Width != LastWidth || Height != LastHeight)
+                        if (PendingSizeSettled())
                         {
-                            LastWidth = Width;
-                            LastHeight = Height;
+                            LastWidth = PendingWidth;
+                            LastHeight = PendingHeight;
                             if (OptionsProvider != null)
                             {
                                 IReadOnlyList<Option>? ResizedOptions = OptionsProvider();
@@ -546,22 +581,12 @@ namespace OpenGate.Menu
                     }
                     if (Record.EventType == WindowBufferSizeEventType)
                     {
-                        LastWidth = Painter.SafeWindowWidth();
-                        LastHeight = Painter.SafeWindowHeight();
-                        if (OptionsProvider != null)
-                        {
-                            IReadOnlyList<Option>? ResizedOptions = OptionsProvider();
-                            if (ResizedOptions == null)
-                            {
-                                return CurrentOptions[Num];
-                            }
-                            CurrentOptions = ResizedOptions;
-                            if (Num >= CurrentOptions.Count)
-                            {
-                                Num = CurrentOptions.Count - 1;
-                            }
-                        }
-                        Render(Num, CurrentOptions);
+                        // Applied by the poll path once the new size has
+                        // held steady (see PendingSizeSettled); rendering
+                        // on every buffer-size event during a drag or
+                        // window-creation settle only churns the screen.
+
+                        _ = PendingSizeSettled();
                         continue;
                     }
                     if (Record.EventType == MouseEventRecordType)
@@ -693,9 +718,13 @@ namespace OpenGate.Menu
             {
                 Console.WriteLine(DetailLine);
             }
-            // Footer rows: hint (0-2) + version/blank (2) + server/tunnel
-            // (2) + owner blank+line (2) + diagnostics (0-1) + credits
-            // blank+line (2), tiered by the same height gates as Painter.
+            // Footer rows at full height: hint (0 below 32 rows, 1 at
+            // 32-33, 2 at 34+) + version/blank (2) + server/tunnel (2) +
+            // owner blank+line (2) + diagnostics (0-1, present only when
+            // a diagnostic exists) + credits blank+line (the blank only
+            // at 30+ rows). The estimate below (9/10/11 by height) keeps
+            // slack over the minimum so a present diagnostics line
+            // cannot push the options off-screen.
 
             int WindowHeight = Painter.SafeWindowHeight();
             int FooterLines = WindowHeight < 32 ? 9 : WindowHeight < 34 ? 10 : 11;
