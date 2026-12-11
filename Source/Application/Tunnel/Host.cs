@@ -572,7 +572,7 @@ namespace OpenGate.Tunnel
         }
 
         [StructLayout(LayoutKind.Sequential)]
-        private struct JobObjectIoCounters
+        private struct JobObjectIOCounters
         {
             public ulong ReadOperationCount;
             public ulong WriteOperationCount;
@@ -586,7 +586,7 @@ namespace OpenGate.Tunnel
         private struct JobObjectExtendedLimitInformation
         {
             public JobObjectBasicLimitInformation BasicLimitInformation;
-            public JobObjectIoCounters IoInfo;
+            public JobObjectIOCounters IOInfo;
             public nuint ProcessMemoryLimit;
             public nuint JobMemoryLimit;
             public nuint PeakProcessMemoryUsed;

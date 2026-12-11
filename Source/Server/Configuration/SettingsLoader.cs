@@ -2591,7 +2591,7 @@ namespace OpenGate.Server.Configuration
         }
 
         // Configuration files are written with a blank line between
-        // top-level sections (Port, Limits, ReadFile, Tools, Auth) so
+        // top-level sections (Port, Limits, ReadFile, EditFile, Tools, Auth) so
         // the file stays scannable by eye. Top-level properties are
         // exactly the lines indented by two spaces; nested lines use
         // four or more.

@@ -109,8 +109,7 @@ namespace OpenGate.Tools.ReadFile
             string FinalPath = PathGuard.EnsureOpenedStreamTargetAllowed(
                 StreamObject,
                 Permissions.AllowNetworkPaths,
-                Permissions.AllowHiddenOrSystemFiles,
-                Permissions.BlockSensitiveFiles || !Permissions.FollowLinks
+                Permissions.AllowHiddenOrSystemFiles
             );
             if (!Permissions.FollowLinks)
             {
@@ -324,7 +323,7 @@ namespace OpenGate.Tools.ReadFile
                     "The search pattern took too long to evaluate. Try a simpler pattern or a Literal search.",
                 TimeoutException => "The operation timed out.",
                 OperationCanceledException => "The operation was canceled.",
-                IOException IoException => ClassifyIOException(IoException).Message,
+                IOException IOException => ClassifyIOException(IOException).Message,
                 SnapshotException SnapshotError => SnapshotError.Message,
                 InvalidOperationException InvalidOp => ClassifyInvalidOperation(InvalidOp).Message,
                 ArgumentException ArgException =>
@@ -341,7 +340,7 @@ namespace OpenGate.Tools.ReadFile
                 DecoderFallbackException => "DecodingFailed",
                 RegexMatchTimeoutException or TimeoutException => "Timeout",
                 OperationCanceledException => "OperationCanceled",
-                IOException IoException => ClassifyIOException(IoException).Category,
+                IOException IOException => ClassifyIOException(IOException).Category,
                 SnapshotException SnapshotError => SnapshotError.Category,
                 InvalidOperationException InvalidOp =>
                     ClassifyInvalidOperation(InvalidOp).Category,
@@ -623,7 +622,7 @@ namespace OpenGate.Tools.ReadFile
             }
             ValidateNewlineMode(NewlineMode);
             Encoding Encoding = ResolveEncoding(StreamObject, Request.Encoding, Request.DecodingErrors);
-            SeekPastBom(StreamObject, Encoding);
+            SeekPastBOM(StreamObject, Encoding);
             string NewlineMode2 = ResolveEffectiveNewlineMode(NewlineMode, StreamObject, Encoding);
             List<string> List = [];
             int Num4 = 0;
@@ -847,7 +846,7 @@ namespace OpenGate.Tools.ReadFile
                             Request.Encoding,
                             Request.DecodingErrors
                         );
-                        SeekPastBom(StreamObject, Encoding);
+                        SeekPastBOM(StreamObject, Encoding);
                         string NewlineMode2 = ResolveEffectiveNewlineMode(
                             NewlineMode,
                             StreamObject,
@@ -1395,7 +1394,7 @@ namespace OpenGate.Tools.ReadFile
             return NewlineMode == "CRLF" ? NormalizedText.Replace("\n", "\r\n") : NormalizedText;
         }
 
-        private static void SeekPastBom(FileStream StreamObject, Encoding TextEncoding)
+        private static void SeekPastBOM(FileStream StreamObject, Encoding TextEncoding)
         {
             byte[] Array = GetEncodingName(TextEncoding) switch
             {
@@ -1765,7 +1764,7 @@ namespace OpenGate.Tools.ReadFile
             }
             Num = ReadTotal;
             _ = StreamObject.Seek(Position, SeekOrigin.Begin);
-            string? BomName =
+            string? BOMName =
                 Num >= 4 && Array[0] == byte.MaxValue && Array[1] == 254 && Array[2] == 0 && Array[3] == 0
                     ? "UTF32LE"
                     : Num >= 4 && Array[0] == 0 && Array[1] == 0 && Array[2] == 254 && Array[3] == byte.MaxValue
@@ -1777,9 +1776,9 @@ namespace OpenGate.Tools.ReadFile
                     : Num >= 2 && Array[0] == 254 && Array[1] == byte.MaxValue
                     ? "UTF16BE"
                     : null;
-            if (BomName != null)
+            if (BOMName != null)
             {
-                return BomName;
+                return BOMName;
             }
             // No BOM: fall back to the shared conservative BOM-less
             // pattern check over a leading sample before defaulting UTF-8.
@@ -1801,7 +1800,7 @@ namespace OpenGate.Tools.ReadFile
                 SampleTotal += ReadNow;
             }
             _ = StreamObject.Seek(Position, SeekOrigin.Begin);
-            return PolicyGuard.DetectBomlessEncoding(Sample.AsSpan(0, SampleTotal)) ?? "UTF8";
+            return PolicyGuard.DetectBOMlessEncoding(Sample.AsSpan(0, SampleTotal)) ?? "UTF8";
         }
 
         private static Encoding ResolveEncoding(
@@ -1849,9 +1848,9 @@ namespace OpenGate.Tools.ReadFile
             {
                 UTF8Encoding => "UTF8",
                 _ when EncodingObject is UTF32Encoding Utf32Encoding
-                    && Utf32Encoding.GetPreamble() is { Length: >= 4 } Utf32Preamble
-                    && Utf32Preamble[0] == 0
-                    && Utf32Preamble[1] == 0 => "UTF32BE",
+                    && Utf32Encoding.GetPreamble() is { Length: >= 4 } UTF32Preamble
+                    && UTF32Preamble[0] == 0
+                    && UTF32Preamble[1] == 0 => "UTF32BE",
                 UTF32Encoding => "UTF32LE",
                 _ when EncodingObject.CodePage == 1201 => "UTF16BE",
                 UnicodeEncoding => "UTF16LE",

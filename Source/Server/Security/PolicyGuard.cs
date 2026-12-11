@@ -711,9 +711,9 @@ namespace OpenGate.Server.Security
             {
                 FailureKind = Ex.GetType().Name;
                 NativeError =
-                    Ex is IOException IoException
-                    && (IoException.HResult & -65536) == unchecked((int)0x80070000)
-                        ? IoException.HResult & 0xFFFF
+                    Ex is IOException IOException
+                    && (IOException.HResult & -65536) == unchecked((int)0x80070000)
+                        ? IOException.HResult & 0xFFFF
                         : 0;
                 Length = 0;
                 return false;
@@ -1055,29 +1055,29 @@ namespace OpenGate.Server.Security
         // alternating zeros) and binary data do not match, so callers
         // keep their UTF-8 default for anything ambiguous.
 
-        internal static string? DetectBomlessEncoding(ReadOnlySpan<byte> Sample)
+        internal static string? DetectBOMlessEncoding(ReadOnlySpan<byte> Sample)
         {
             ReadOnlySpan<byte> Bounded = Sample.Length > 1024 ? Sample[..1024] : Sample;
-            if (LooksLikeUtf32(Bounded, BigEndian: false))
+            if (LooksLikeUTF32(Bounded, BigEndian: false))
             {
                 return "UTF32LE";
             }
-            if (LooksLikeUtf32(Bounded, BigEndian: true))
+            if (LooksLikeUTF32(Bounded, BigEndian: true))
             {
                 return "UTF32BE";
             }
-            if (LooksLikeUtf16(Bounded, BigEndian: false))
+            if (LooksLikeUTF16(Bounded, BigEndian: false))
             {
                 return "UTF16LE";
             }
-            if (LooksLikeUtf16(Bounded, BigEndian: true))
+            if (LooksLikeUTF16(Bounded, BigEndian: true))
             {
                 return "UTF16BE";
             }
             return null;
         }
 
-        private static bool LooksLikeUtf16(ReadOnlySpan<byte> Sample, bool BigEndian)
+        private static bool LooksLikeUTF16(ReadOnlySpan<byte> Sample, bool BigEndian)
         {
             int Pairs = Sample.Length / 2;
             if (Pairs < 4)
@@ -1090,7 +1090,7 @@ namespace OpenGate.Server.Security
                 byte Second = Sample[I * 2 + 1];
                 byte Low = BigEndian ? Second : First;
                 byte High = BigEndian ? First : Second;
-                if (High != 0 || !IsAsciiTextByte(Low))
+                if (High != 0 || !IsASCIITextByte(Low))
                 {
                     return false;
                 }
@@ -1098,7 +1098,7 @@ namespace OpenGate.Server.Security
             return true;
         }
 
-        private static bool LooksLikeUtf32(ReadOnlySpan<byte> Sample, bool BigEndian)
+        private static bool LooksLikeUTF32(ReadOnlySpan<byte> Sample, bool BigEndian)
         {
             int Groups = Sample.Length / 4;
             if (Groups < 3)
@@ -1115,7 +1115,7 @@ namespace OpenGate.Server.Security
                 bool HighZeroes = BigEndian
                     ? B0 == 0 && B1 == 0 && B2 == 0
                     : B1 == 0 && B2 == 0 && B3 == 0;
-                if (!HighZeroes || !IsAsciiTextByte(Low))
+                if (!HighZeroes || !IsASCIITextByte(Low))
                 {
                     return false;
                 }
@@ -1123,7 +1123,7 @@ namespace OpenGate.Server.Security
             return true;
         }
 
-        private static bool IsAsciiTextByte(byte Value)
+        private static bool IsASCIITextByte(byte Value)
         {
             return (Value >= 0x20 && Value < 0x7F) || Value is 0x09 or 0x0A or 0x0D;
         }
