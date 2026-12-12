@@ -142,12 +142,11 @@ namespace OpenGate.Tools.ReadImage
 
             {
 
-                Result.Format = string.Empty;
-                Result.MimeType = string.Empty;
-                Result.Width = 0;
-                Result.Height = 0;
-                Result.Orientation = 1;
-                Result.FileSizeBytes = 0;
+                Result.Format = null;
+                Result.Width = null;
+                Result.Height = null;
+                Result.Orientation = null;
+                Result.FileSizeBytes = null;
                 Result.Content = "Image returned.";
 
             }

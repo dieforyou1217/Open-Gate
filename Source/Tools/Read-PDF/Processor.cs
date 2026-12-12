@@ -229,10 +229,13 @@ namespace OpenGate.Tools.ReadPdf
                 if (StartPage < 1 || EndPage > TotalPages || StartPage > EndPage)
                 {
 
-                    throw new PdfException(
-                        "InvalidParameters",
-                        $"Page range {StartPage}-{EndPage} is outside the document (1-{TotalPages})."
-                    );
+                    string RangeDetail = Request.StartPage.HasValue && !Request.EndPage.HasValue
+                        ? $"StartPage {StartPage} is outside the document (1-{TotalPages})."
+                        : Request.EndPage.HasValue && !Request.StartPage.HasValue
+                            ? $"EndPage {EndPage} is outside the document (1-{TotalPages})."
+                            : $"Page range {StartPage}-{EndPage} is outside the document (1-{TotalPages}).";
+
+                    throw new PdfException("InvalidParameters", RangeDetail);
 
                 }
 

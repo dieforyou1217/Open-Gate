@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Text.Json.Serialization;
 
 namespace OpenGate.Tools.ReadStructured
 
@@ -28,8 +29,9 @@ namespace OpenGate.Tools.ReadStructured
         [Description("Whether MemberPaths was truncated at the cap.")]
         public bool Truncated { get; set; }
 
-        [Description("File size in bytes.")]
-        public long FileSizeBytes { get; set; }
+        [Description("File size in bytes. Omitted when metadata is disabled.")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public long? FileSizeBytes { get; set; }
     }
 
 }

@@ -177,7 +177,9 @@ namespace OpenGate.Tools.ReadImage
                     {
                         Progress = 100,
                         Total = 100,
-                        Message = $"Open-Gate: Read image ({Result.Width}x{Result.Height}).",
+                        Message = Result.Width.HasValue
+                            ? $"Open-Gate: Read image ({Result.Width}x{Result.Height})."
+                            : "Open-Gate: Read image.",
                     }
 
                 );

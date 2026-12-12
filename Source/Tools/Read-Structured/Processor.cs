@@ -182,7 +182,7 @@ namespace OpenGate.Tools.ReadStructured
 
             {
 
-                Result.FileSizeBytes = 0;
+                Result.FileSizeBytes = null;
 
             }
 
