@@ -9,6 +9,7 @@ echo [Open-Gate] Build started.
 echo.
 
 where dotnet >nul 2>nul
+
 if errorlevel 1 (
     echo [ERROR] .NET SDK was not found on PATH.
     echo         Install .NET 10 SDK from: https://dotnet.microsoft.com/download
@@ -16,13 +17,16 @@ if errorlevel 1 (
 )
 
 for /f "delims=" %%V in ('dotnet --version 2^>nul') do set "DotnetVersion=%%V"
+
 if "%DotnetVersion%"=="" (
     echo [ERROR] Unable to read dotnet SDK version.
     goto Fail
 )
+
 echo [INFO] .NET SDK version: %DotnetVersion%
 
 dotnet --list-sdks >nul 2>nul
+
 if errorlevel 1 (
     echo [ERROR] Unable to query installed .NET SDKs.
     goto Fail
@@ -118,6 +122,7 @@ echo.
 echo [OK] Debug:   %OutputRoot%\Debug\Open-Gate.exe
 echo [OK] Release: %OutputRoot%\Release\Open-Gate.exe
 echo.
+
 pause
 exit /b 0
 
@@ -125,5 +130,6 @@ exit /b 0
 echo.
 echo [FAILED] Build did not complete.
 echo.
+
 pause
 exit /b 1

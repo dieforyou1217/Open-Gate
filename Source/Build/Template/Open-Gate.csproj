@@ -32,16 +32,26 @@
   </ItemGroup>
 
   <ItemGroup>
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="5.0.0" />
     <PackageReference Include="ModelContextProtocol" Version="2.4.1" />
     <PackageReference Include="ModelContextProtocol.AspNetCore" Version="2.4.1" />
+    <PackageReference Include="UglyToad.PdfPig" Version="[1.7.0-custom-5]" />
+    <PackageReference Include="YamlDotNet" Version="16.3.0" />
   </ItemGroup>
 
   <Target Name="ArrangeArtifacts" AfterTargets="Publish">
     <MakeDir Directories="$(PublishDir)Artifacts" />
     <ItemGroup>
       <ArtifactFiles Include="$(PublishDir)*.*" Exclude="$(PublishDir)Open-Gate.exe" />
+      <ArtifactSatelliteFiles Include="$(PublishDir)*\*.resources.dll" />
     </ItemGroup>
     <Copy SourceFiles="@(ArtifactFiles)" DestinationFolder="$(PublishDir)Artifacts" SkipUnchangedFiles="true" Condition="@(ArtifactFiles) != ''" />
+    <Copy SourceFiles="@(ArtifactSatelliteFiles)" DestinationFiles="@(ArtifactSatelliteFiles->'$(PublishDir)Artifacts\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" Condition="@(ArtifactSatelliteFiles) != ''" />
     <Delete Files="@(ArtifactFiles)" Condition="@(ArtifactFiles) != ''" />
+    <Delete Files="@(ArtifactSatelliteFiles)" Condition="@(ArtifactSatelliteFiles) != ''" />
+    <ItemGroup>
+      <ArtifactLocaleDirs Include="@(ArtifactSatelliteFiles->'$(PublishDir)%(RecursiveDir)')" />
+    </ItemGroup>
+    <RemoveDir Directories="@(ArtifactLocaleDirs)" Condition="@(ArtifactLocaleDirs) != ''" />
   </Target>
 </Project>
