@@ -6,7 +6,7 @@
     <Nullable>enable</Nullable>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <AssemblyName>Open-Gate</AssemblyName>
-    <ApplicationIcon>..\..\Assets\Images\Open-Gate.ico</ApplicationIcon>
+    <ApplicationIcon>..\..\Source\Assets\Images\Open-Gate.ico</ApplicationIcon>
     <Product>OpenGate</Product>
     <RootNamespace>OpenGate</RootNamespace>
     <Version>0.1.0</Version>
@@ -16,15 +16,15 @@
     <PublishSingleFile>true</PublishSingleFile>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <AppendRuntimeIdentifierToOutputPath>false</AppendRuntimeIdentifierToOutputPath>
-    <BaseOutputPath>..\..\..\Testing\</BaseOutputPath>
-    <PublishDir>..\..\..\Testing\$(Configuration)\</PublishDir>
+    <BaseOutputPath>..\..\Testing\</BaseOutputPath>
+    <PublishDir>..\..\Testing\$(Configuration)\</PublishDir>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
   </PropertyGroup>
 
   <ItemGroup>
-    <Compile Include="..\..\Application\**\*.cs" />
-    <Compile Include="..\..\Server\**\*.cs" />
-    <Compile Include="..\..\Tools\**\*.cs" />
+    <Compile Include="..\..\Source\Application\**\*.cs" />
+    <Compile Include="..\..\Source\Server\**\*.cs" />
+    <Compile Include="..\..\Source\Tools\**\*.cs" />
   </ItemGroup>
 
   <ItemGroup>

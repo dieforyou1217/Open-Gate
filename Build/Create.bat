@@ -3,7 +3,7 @@ setlocal EnableExtensions EnableDelayedExpansion
 
 set "ScriptDir=%~dp0"
 set "ProjectFile=%ScriptDir%Template\Open-Gate.csproj"
-set "OutputRoot=%ScriptDir%..\..\Testing"
+set "OutputRoot=%ScriptDir%..\Testing"
 
 echo [Open-Gate] Build started.
 echo.

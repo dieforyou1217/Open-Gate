@@ -1,6 +1,0 @@
-<Project>
-  <PropertyGroup>
-    <BaseIntermediateOutputPath>..\..\..\Testing\Cache\</BaseIntermediateOutputPath>
-    <MSBuildProjectExtensionsPath>..\..\..\Testing\Cache\</MSBuildProjectExtensionsPath>
-  </PropertyGroup>
-</Project>
