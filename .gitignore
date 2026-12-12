@@ -1,18 +1,14 @@
-# Build Output
 [Bb]in/
 [Oo]bj/
 Testing/Debug/
 Testing/Release/
 Testing/Cache/
 
-# Visual Studio
 .vs/
 *.user
 *.suo
 
-# OS Files
 .DS_Store
 Thumbs.db
 
-# Extra
 AGENTS.md
