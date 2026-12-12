@@ -1,9 +1,12 @@
 namespace OpenGate.Activity
+
 {
     internal enum Severity
+
     {
-        Info,
+        Information,
         Warning,
         Error,
     }
+
 }
