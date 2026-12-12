@@ -11,25 +11,9 @@ One gateway, every intelligence.
 - **Windows 10 or 11 (64-bit)** — <strong>Open-Gate</strong> is currently Windows-only.
 - **Tailscale** — Install from <https://tailscale.com/download> and sign in.
 
-## Tools
-
-- **Read-File** — text, lines, tail, search, byte, and metadata reads with numbered output, SHA-256 receipts, and snapshot tokens.
-- **Edit-File** — transactional edits (replace, insert, delete, line/range/regex/patch/multi-operation/bytes) with dry-run previews, preview tokens, atomic commits, and undo tokens.
-- **Undo-Edit** — verified rollback of a committed edit; refused if the file changed since.
-- **Read-Image** — format, dimensions, and EXIF orientation for PNG, JPEG, GIF, WebP, and BMP, with the image content itself.
-- **Read-PDF** — per-page text (text/scanned/mixed/empty kinds), page ranges, and embedded images.
-- **Read-Notebook** — notebook cells, sources, metadata, and outputs.
-- **Edit-Notebook** — replace, insert, and delete cells by stable id, with the same preview/commit/undo flow.
-- **Read-Structured** — JSON, XML, and YAML selection through one shared path syntax.
-- **Edit-Symbol** — locate, replace, and rename C# declarations (UTF-8), including semantic rename across the surrounding subtree.
-
-## Permissions
-
-Use **Configure Tools** in the local menu to enable or disable each tool (the edit tools are off by default), and **Configure Permissions** for per-tool gates: network paths, hidden/system files, symlink following, sensitive-file blocking (on by default), and each operation family. Remote commits require the `mcp:write` scope; dry runs and symbol Locate require only `mcp:read`.
-
 ## Build
 
-Requires the .NET 10 SDK on Windows x64. Run `Build\Create.bat` from the repository root: it wipes `Testing\Cache`, `Testing\Debug`, and `Testing\Release`, then publishes single-file Debug and Release executables to `Testing\Debug` and `Testing\Release` (satellite assemblies are gathered under `Artifacts\`).
+**.NET 10 SDK** on **Windows x64** is required. Run `Build\Create.bat` from the repository root: it wipes `Testing\Cache`, `Testing\Debug`, and `Testing\Release`, then publishes single-file Debug and Release executables to `Testing\Debug` and `Testing\Release` (satellite assemblies are gathered under `Artifacts\`).
 
 ## Security
 
