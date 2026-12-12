@@ -1,0 +1,1323 @@
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Xml;
+using System.Xml.Linq;
+
+using OpenGate.Server.Configuration;
+using OpenGate.Server.Security;
+
+using YamlDotNet.RepresentationModel;
+
+namespace OpenGate.Tools.ReadStructured
+
+{
+    internal static class Processor
+
+    {
+        private const long AbsoluteMaxStructuredBytes = 16L * 1024 * 1024;
+        private const int AbsoluteMaxMemberPaths = 200;
+
+        internal sealed class StructuredException(string Category, string Message)
+            : InvalidOperationException(Message)
+
+        {
+            internal string Category { get; } = Category;
+        }
+
+        private sealed record PathToken(string Name, int? Index, bool IsAttribute);
+
+        internal static Result Execute(Request Request, ServerSettings Settings)
+
+        {
+            ReadStructuredPermissionSettings Permissions =
+                Settings.ReadStructured
+                ?? throw new InvalidOperationException("Local configuration is invalid.");
+
+            if (Request.IncludeMetadata && !Permissions.AllowMetadata)
+
+            {
+
+                throw new StructuredException(
+                    "AccessDenied",
+                    "Metadata is disabled by local permissions."
+                );
+
+            }
+
+            if (
+                !string.IsNullOrWhiteSpace(Request.PathExpression)
+                && !Permissions.AllowPathExpressions
+            )
+
+            {
+
+                throw new StructuredException(
+                    "AccessDenied",
+                    "Path expressions are disabled by local permissions."
+                );
+
+            }
+
+            if (
+                string.IsNullOrWhiteSpace(Request.PathExpression)
+                && !Permissions.AllowFullDocument
+            )
+
+            {
+
+                throw new StructuredException(
+                    "AccessDenied",
+                    "Full-document reads are disabled by local permissions."
+                );
+
+            }
+
+            string ResolvedPath = PathGuard.ResolveAndValidatePath(
+                Request.Path,
+                Permissions.FollowLinks,
+                Permissions.AllowNetworkPaths,
+                Permissions.AllowHiddenOrSystemFiles
+            );
+
+            if (Directory.Exists(ResolvedPath))
+            {
+
+                throw new InvalidOperationException(
+                    "Requested path is a directory, not a file."
+                );
+
+            }
+
+            if (!File.Exists(ResolvedPath))
+            {
+
+                throw new FileNotFoundException("Requested file was not found.");
+
+            }
+
+            if (Permissions.BlockSensitiveFiles)
+            {
+
+                PolicyGuard.EnsureFileAllowed(ResolvedPath);
+
+            }
+
+            using FileStream StreamObject = PathGuard.OpenReadStream(
+                ResolvedPath,
+                Permissions.FollowLinks
+            );
+            string FinalPath = PathGuard.EnsureOpenedStreamTargetAllowed(
+                StreamObject,
+                Permissions.AllowNetworkPaths,
+                Permissions.AllowHiddenOrSystemFiles
+            );
+
+            if (!Permissions.FollowLinks)
+            {
+
+                PathGuard.EnsureOpenedStreamDidNotFollowLinks(StreamObject, ResolvedPath);
+
+            }
+
+            if (Permissions.BlockSensitiveFiles)
+            {
+
+                PolicyGuard.EnsureFileAllowed(FinalPath);
+
+            }
+
+            if (
+                !PolicyGuard.TryGetHandleMetadata(
+                    "initial",
+                    StreamObject,
+                    out long HandleSize,
+                    out _,
+                    out _,
+                    out _,
+                    out _,
+                    out int MetadataNativeError,
+                    out string? MetadataFailureDetail
+                )
+            )
+
+            {
+                throw new StructuredException(
+                    "FileSizeUnavailable",
+                    MetadataFailureDetail
+                        ?? $"The file size could not be established (Win32 error {MetadataNativeError})."
+                );
+
+            }
+
+            if (HandleSize > AbsoluteMaxStructuredBytes)
+            {
+
+                throw new StructuredException(
+                    "InvalidParameters",
+                    $"Structured file size {HandleSize} bytes exceeds the maximum readable size of {AbsoluteMaxStructuredBytes} bytes."
+                );
+
+            }
+
+            byte[] Bytes = ReadAllBytes(StreamObject, HandleSize);
+            string Text = DecodeText(Bytes);
+            string Format = DetectFormat(Request.Format, FinalPath, Text);
+            List<PathToken> Tokens = ParsePathTokens(Request.PathExpression, Format);
+
+            Result Result = Format switch
+            {
+                "XML" => ReadXml(Text, FinalPath, HandleSize, Tokens, Request.PathExpression),
+                "YAML" => ReadYaml(
+                    Text,
+                    FinalPath,
+                    HandleSize,
+                    Tokens,
+                    Request.PathExpression
+                ),
+                _ => ReadJson(Text, FinalPath, HandleSize, Tokens, Request.PathExpression),
+            };
+
+            if (!Request.IncludeMetadata)
+
+            {
+
+                Result.FileSizeBytes = 0;
+
+            }
+
+            return Result;
+        }
+
+        private static Result ReadJson(
+            string Text,
+            string Path,
+            long FileSize,
+            List<PathToken> Tokens,
+            string? PathExpression
+        )
+
+        {
+            JsonDocument Document;
+
+            try
+            {
+
+                Document = JsonDocument.Parse(
+                    Text,
+                    new JsonDocumentOptions
+                    {
+                        AllowTrailingCommas = false,
+                        CommentHandling = JsonCommentHandling.Disallow,
+                    }
+                );
+
+            }
+            catch (JsonException Ex)
+            {
+
+                throw new StructuredException(
+                    "InvalidStructuredData",
+                    "JSON is malformed: " + Ex.Message
+                );
+
+            }
+
+            using (Document)
+            {
+                JsonElement Current = Document.RootElement;
+                string CurrentPath = "$";
+
+                foreach (PathToken Token in Tokens)
+                {
+
+                    if (Token.Index.HasValue)
+                    {
+
+                        if (Current.ValueKind != JsonValueKind.Array)
+                        {
+
+                            throw PathNotFound(
+                                $"Path segment [{Token.Index.Value}] does not apply to a non-array value at {CurrentPath}."
+                            );
+
+                        }
+
+                        if (Token.Index.Value < 0 || Token.Index.Value >= Current.GetArrayLength())
+                        {
+
+                            throw PathNotFound(
+                                $"Index {Token.Index.Value} is out of range at {CurrentPath} (length {Current.GetArrayLength()})."
+                            );
+
+                        }
+
+                        Current = Current[Token.Index.Value];
+                        CurrentPath += $"[{Token.Index.Value}]";
+                    }
+                    else
+                    {
+
+                        if (Current.ValueKind != JsonValueKind.Object)
+                        {
+
+                            throw PathNotFound(
+                                $"Path segment '{Token.Name}' does not apply to a non-object value at {CurrentPath}."
+                            );
+
+                        }
+
+                        if (!Current.TryGetProperty(Token.Name, out JsonElement Next))
+                        {
+
+                            throw PathNotFound(
+                                $"Property '{Token.Name}' was not found at {CurrentPath}. Available: {JoinAvailable(ObjectKeys(Current))}."
+                            );
+
+                        }
+
+                        Current = Next;
+                        CurrentPath += ChildPathSuffix(Token.Name);
+                    }
+
+                }
+
+                List<string> Members = [];
+                bool Truncated = false;
+
+                if (Current.ValueKind == JsonValueKind.Object)
+                {
+
+                    foreach (JsonProperty Property in Current.EnumerateObject())
+                    {
+
+                        if (Members.Count >= AbsoluteMaxMemberPaths)
+                        {
+                            Truncated = true;
+
+                            break;
+                        }
+
+                        Members.Add(CurrentPath + ChildPathSuffix(Property.Name));
+                    }
+
+                }
+                else if (Current.ValueKind == JsonValueKind.Array)
+                {
+                    int ArrayIndex = 0;
+
+                    foreach (JsonElement _ in Current.EnumerateArray())
+                    {
+
+                        if (Members.Count >= AbsoluteMaxMemberPaths)
+                        {
+                            Truncated = true;
+
+                            break;
+                        }
+
+                        Members.Add(CurrentPath + $"[{ArrayIndex}]");
+                        ArrayIndex++;
+                    }
+
+                }
+
+                return new Result
+                {
+                    Path = Path,
+                    Format = "JSON",
+                    SelectedPath = string.IsNullOrWhiteSpace(PathExpression)
+                        ? "$"
+                        : PathExpression.Trim(),
+                    ValueText = RenderJsonElement(Current),
+                    MemberPaths = Members,
+                    Truncated = Truncated,
+                    FileSizeBytes = FileSize,
+                };
+            }
+
+        }
+
+        private static Result ReadXml(
+            string Text,
+            string Path,
+            long FileSize,
+            List<PathToken> Tokens,
+            string? PathExpression
+        )
+
+        {
+            XDocument Document;
+
+            try
+            {
+
+                using StringReader StringReader = new(Text);
+                using XmlReader Reader = XmlReader.Create(
+                    StringReader,
+                    new XmlReaderSettings
+                    {
+                        DtdProcessing = DtdProcessing.Prohibit,
+                        XmlResolver = null,
+                    }
+                );
+
+                Document = XDocument.Load(Reader);
+            }
+            catch (Exception Ex) when (Ex is XmlException or InvalidOperationException)
+            {
+
+                throw new StructuredException(
+                    "InvalidStructuredData",
+                    "XML is malformed: " + Ex.Message
+                );
+
+            }
+
+            XElement? Root = Document.Root;
+
+            if (Root == null)
+            {
+
+                throw new StructuredException(
+                    "InvalidStructuredData",
+                    "XML document has no root element."
+                );
+
+            }
+
+            XElement Current = Root;
+            string CurrentPath = "/" + Root.Name.LocalName;
+            string? AttributeValue = null;
+            int StartToken = 0;
+
+            if (
+                Tokens.Count > 0
+                && !Tokens[0].IsAttribute
+                && string.Equals(
+                    Tokens[0].Name,
+                    Root.Name.LocalName,
+                    StringComparison.Ordinal
+                )
+                && (Tokens[0].Index == null || Tokens[0].Index == 0)
+            )
+            {
+                StartToken = 1;
+            }
+
+            for (int TokenIndex = StartToken; TokenIndex < Tokens.Count; TokenIndex++)
+            {
+                PathToken Token = Tokens[TokenIndex];
+
+                if (Token.IsAttribute)
+                {
+
+                    if (TokenIndex != Tokens.Count - 1)
+                    {
+
+                        throw new StructuredException(
+                            "InvalidParameters",
+                            "An attribute segment must be the final path segment."
+                        );
+
+                    }
+
+                    XAttribute? Attribute = Current.Attribute(Token.Name);
+
+                    if (Attribute == null)
+                    {
+
+                        throw PathNotFound(
+                            $"Attribute '{Token.Name}' was not found at {CurrentPath}."
+                        );
+
+                    }
+
+                    AttributeValue = Attribute.Value;
+
+                    break;
+                }
+
+                List<XElement> Matches = Current
+                    .Elements()
+                    .Where(Element => Element.Name.LocalName == Token.Name)
+                    .ToList();
+                int Wanted = Token.Index ?? 0;
+
+                if (Matches.Count == 0)
+                {
+
+                    throw PathNotFound(
+                        $"Element '{Token.Name}' was not found at {CurrentPath}. Available: {JoinAvailable(Current.Elements().Select(Element => Element.Name.LocalName).Distinct())}."
+                    );
+
+                }
+
+                if (Wanted < 0 || Wanted >= Matches.Count)
+                {
+
+                    throw PathNotFound(
+                        $"Element '{Token.Name}' occurrence {Wanted + 1} is out of range at {CurrentPath} ({Matches.Count} present)."
+                    );
+
+                }
+
+                Current = Matches[Wanted];
+                CurrentPath += "/" + Token.Name + (Matches.Count > 1 ? $"[{Wanted + 1}]" : "");
+            }
+
+            if (AttributeValue != null)
+            {
+
+                return new Result
+                {
+                    Path = Path,
+                    Format = "XML",
+                    SelectedPath = string.IsNullOrWhiteSpace(PathExpression)
+                        ? CurrentPath
+                        : PathExpression.Trim(),
+                    ValueText = AttributeValue,
+                    MemberPaths = [],
+                    Truncated = false,
+                    FileSizeBytes = FileSize,
+                };
+            }
+
+            List<string> Members = [];
+            bool Truncated = false;
+            Dictionary<string, int> NameCounts = Current
+                .Elements()
+                .GroupBy(Element => Element.Name.LocalName)
+                .ToDictionary(Group => Group.Key, Group => Group.Count());
+            Dictionary<string, int> NameSeen = new(StringComparer.Ordinal);
+
+            foreach (XElement Child in Current.Elements())
+            {
+
+                if (Members.Count >= AbsoluteMaxMemberPaths)
+                {
+                    Truncated = true;
+
+                    break;
+                }
+
+                string LocalName = Child.Name.LocalName;
+
+                if (NameCounts[LocalName] > 1)
+                {
+                    NameSeen[LocalName] = NameSeen.GetValueOrDefault(LocalName) + 1;
+                    Members.Add(CurrentPath + "/" + LocalName + $"[{NameSeen[LocalName]}]");
+                }
+                else
+                {
+                    Members.Add(CurrentPath + "/" + LocalName);
+                }
+
+            }
+
+            return new Result
+            {
+                Path = Path,
+                Format = "XML",
+                SelectedPath = string.IsNullOrWhiteSpace(PathExpression)
+                    ? CurrentPath
+                    : PathExpression.Trim(),
+                ValueText = Current.ToString(),
+                MemberPaths = Members,
+                Truncated = Truncated,
+                FileSizeBytes = FileSize,
+            };
+        }
+
+        private static Result ReadYaml(
+            string Text,
+            string Path,
+            long FileSize,
+            List<PathToken> Tokens,
+            string? PathExpression
+        )
+
+        {
+            YamlStream Stream = new();
+
+            try
+            {
+
+                Stream.Load(new StringReader(Text));
+
+            }
+            catch (Exception Ex)
+            {
+
+                throw new StructuredException(
+                    "InvalidStructuredData",
+                    "YAML is malformed: " + Ex.Message
+                );
+
+            }
+
+            if (Stream.Documents.Count != 1)
+            {
+
+                throw new StructuredException(
+                    "InvalidStructuredData",
+                    $"YAML must contain exactly one document; found {Stream.Documents.Count}."
+                );
+
+            }
+
+            Dictionary<string, YamlNode> Anchors = new(StringComparer.Ordinal);
+            CollectAnchors(Stream.Documents[0].RootNode, Anchors);
+            YamlNode Current = Stream.Documents[0].RootNode;
+            string CurrentPath = "$";
+
+            foreach (PathToken Token in Tokens)
+            {
+
+                if (Token.Index.HasValue)
+                {
+
+                    if (Current is not YamlSequenceNode Sequence)
+                    {
+
+                        throw PathNotFound(
+                            $"Path segment [{Token.Index.Value}] does not apply to a non-sequence value at {CurrentPath}."
+                        );
+
+                    }
+
+                    if (Token.Index.Value < 0 || Token.Index.Value >= Sequence.Children.Count)
+                    {
+
+                        throw PathNotFound(
+                            $"Index {Token.Index.Value} is out of range at {CurrentPath} (length {Sequence.Children.Count})."
+                        );
+
+                    }
+
+                    Current = Sequence.Children[Token.Index.Value];
+                    CurrentPath += $"[{Token.Index.Value}]";
+                }
+                else
+                {
+
+                    if (Current is not YamlMappingNode Mapping)
+                    {
+
+                        throw PathNotFound(
+                            $"Path segment '{Token.Name}' does not apply to a non-mapping value at {CurrentPath}."
+                        );
+
+                    }
+
+                    bool Found = false;
+
+                    foreach (KeyValuePair<YamlNode, YamlNode> Pair in Mapping.Children)
+                    {
+
+                        if (
+                            Pair.Key is YamlScalarNode KeyScalar
+                            && string.Equals(ScalarText(KeyScalar), Token.Name, StringComparison.Ordinal)
+                        )
+                        {
+                            Current = Pair.Value;
+                            Found = true;
+
+                            break;
+                        }
+
+                    }
+
+                    if (!Found)
+                    {
+
+                        throw PathNotFound(
+                            $"Key '{Token.Name}' was not found at {CurrentPath}. Available: {JoinAvailable(MappingKeys(Mapping))}."
+                        );
+
+                    }
+
+                    CurrentPath += ChildPathSuffix(Token.Name);
+                }
+
+            }
+
+            List<string> Members = [];
+            bool Truncated = false;
+
+            if (Current is YamlMappingNode SelectedMapping)
+            {
+
+                foreach (string Key in MappingKeys(SelectedMapping))
+                {
+
+                    if (Members.Count >= AbsoluteMaxMemberPaths)
+                    {
+                        Truncated = true;
+
+                        break;
+                    }
+
+                    Members.Add(CurrentPath + ChildPathSuffix(Key));
+                }
+
+            }
+            else if (Current is YamlSequenceNode SelectedSequence)
+            {
+
+                for (int Index = 0; Index < SelectedSequence.Children.Count; Index++)
+                {
+
+                    if (Members.Count >= AbsoluteMaxMemberPaths)
+                    {
+                        Truncated = true;
+
+                        break;
+                    }
+
+                    Members.Add(CurrentPath + $"[{Index}]");
+                }
+
+            }
+
+            JsonNode? Converted = ConvertYamlNode(Current, Anchors, 0);
+            string ValueText = Converted == null
+                ? "null"
+                : Converted.ToJsonString(
+                    new JsonSerializerOptions { WriteIndented = true }
+                );
+
+            return new Result
+            {
+                Path = Path,
+                Format = "YAML",
+                SelectedPath = string.IsNullOrWhiteSpace(PathExpression)
+                    ? "$"
+                    : PathExpression.Trim(),
+                ValueText = ValueText,
+                MemberPaths = Members,
+                Truncated = Truncated,
+                FileSizeBytes = FileSize,
+            };
+        }
+
+        private static void CollectAnchors(YamlNode Node, Dictionary<string, YamlNode> Anchors)
+
+        {
+            CollectAnchors(
+                Node,
+                Anchors,
+                new HashSet<YamlNode>(ReferenceEqualityComparer.Instance)
+            );
+        }
+
+        private static void CollectAnchors(
+            YamlNode Node,
+            Dictionary<string, YamlNode> Anchors,
+            HashSet<YamlNode> Visited
+        )
+
+        {
+            if (!Visited.Add(Node))
+            {
+                return;
+            }
+
+            if (!Node.Anchor.IsEmpty)
+            {
+                Anchors[Node.Anchor.Value] = Node;
+            }
+
+            if (Node is YamlMappingNode Mapping)
+            {
+
+                foreach (KeyValuePair<YamlNode, YamlNode> Pair in Mapping.Children)
+                {
+                    CollectAnchors(Pair.Key, Anchors, Visited);
+                    CollectAnchors(Pair.Value, Anchors, Visited);
+                }
+
+            }
+            else if (Node is YamlSequenceNode Sequence)
+            {
+
+                foreach (YamlNode Child in Sequence.Children)
+                {
+                    CollectAnchors(Child, Anchors, Visited);
+                }
+
+            }
+
+        }
+
+        private static JsonNode? ConvertYamlNode(
+            YamlNode? Node,
+            Dictionary<string, YamlNode> Anchors,
+            int Depth
+        )
+
+        {
+            if (Node == null)
+            {
+                return null;
+            }
+
+            if (Depth > 100)
+            {
+
+                throw new StructuredException(
+                    "InvalidStructuredData",
+                    "YAML nesting is too deep to convert."
+                );
+
+            }
+
+            if (Node.GetType().Name == "YamlAliasNode")
+            {
+                string AliasName =
+                    Node.GetType().GetProperty("Value")?.GetValue(Node) as string
+                    ?? string.Empty;
+
+                if (!Anchors.TryGetValue(AliasName, out YamlNode? Target))
+                {
+
+                    throw new StructuredException(
+                        "InvalidStructuredData",
+                        $"YAML alias '*{AliasName}' has no anchor definition."
+                    );
+
+                }
+
+                return ConvertYamlNode(Target, Anchors, Depth + 1);
+            }
+
+            if (Node is YamlMappingNode Mapping)
+            {
+                JsonObject Object = new();
+
+                foreach (KeyValuePair<YamlNode, YamlNode> Pair in Mapping.Children)
+                {
+
+                    string Key = Pair.Key is YamlScalarNode Scalar
+                        ? ScalarText(Scalar)
+                        : throw new StructuredException(
+                            "InvalidStructuredData",
+                            "YAML mapping key is not a scalar."
+                        );
+
+                    if (Object.ContainsKey(Key))
+                    {
+
+                        throw new StructuredException(
+                            "InvalidStructuredData",
+                            $"YAML mapping contains duplicate key '{Key}'."
+                        );
+
+                    }
+
+                    Object[Key] = ConvertYamlNode(Pair.Value, Anchors, Depth + 1);
+                }
+
+                return Object;
+            }
+
+            if (Node is YamlSequenceNode Sequence)
+            {
+                JsonArray Array = new();
+
+                foreach (YamlNode Child in Sequence.Children)
+                {
+                    Array.Add(ConvertYamlNode(Child, Anchors, Depth + 1));
+                }
+
+                return Array;
+            }
+
+            if (Node is YamlScalarNode ScalarNode)
+            {
+                return ConvertYamlScalar(ScalarNode);
+            }
+
+            throw new StructuredException(
+                "InvalidStructuredData",
+                "YAML node kind is not supported."
+            );
+        }
+
+        private static string ScalarText(YamlScalarNode Scalar)
+
+        {
+            try
+            {
+                return Scalar.Value ?? string.Empty;
+            }
+            catch (InvalidOperationException)
+            {
+                return Scalar.ToString() ?? string.Empty;
+            }
+
+        }
+
+        private static string ScalarTagText(YamlScalarNode Scalar)
+
+        {
+            try
+            {
+                return Scalar.Tag.Value ?? string.Empty;
+            }
+            catch (InvalidOperationException)
+            {
+                return string.Empty;
+            }
+
+        }
+
+        private static JsonNode? ConvertYamlScalar(YamlScalarNode Scalar)
+
+        {
+            string Tag = ScalarTagText(Scalar);
+            string Value = ScalarText(Scalar);
+
+            if (
+                Tag.EndsWith(":null", StringComparison.Ordinal)
+                || Value is "~" or "null" or "Null" or "NULL" or ""
+                    && Tag.EndsWith(":null", StringComparison.Ordinal)
+            )
+            {
+                return null;
+            }
+
+            if (Tag.EndsWith(":bool", StringComparison.Ordinal))
+            {
+                return JsonValue.Create(
+                    string.Equals(Value, "true", StringComparison.OrdinalIgnoreCase)
+                );
+            }
+
+            if (Tag.EndsWith(":int", StringComparison.Ordinal))
+            {
+
+                if (TryParseYamlInt(Value, out long IntValue))
+                {
+                    return JsonValue.Create(IntValue);
+                }
+
+                return JsonValue.Create(Value);
+            }
+
+            if (Tag.EndsWith(":float", StringComparison.Ordinal))
+            {
+
+                if (
+                    double.TryParse(
+                        Value,
+                        System.Globalization.NumberStyles.Float,
+                        System.Globalization.CultureInfo.InvariantCulture,
+                        out double FloatValue
+                    )
+                    && double.IsFinite(FloatValue)
+                )
+                {
+                    return JsonValue.Create(FloatValue);
+                }
+
+                return JsonValue.Create(Value);
+            }
+
+            return JsonValue.Create(Value);
+        }
+
+        private static bool TryParseYamlInt(string Value, out long Result)
+
+        {
+            string Cleaned = Value.Replace("_", string.Empty);
+
+            if (Cleaned.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
+            {
+
+                return long.TryParse(
+                    Cleaned.AsSpan(2),
+                    System.Globalization.NumberStyles.HexNumber,
+                    System.Globalization.CultureInfo.InvariantCulture,
+                    out Result
+                );
+
+            }
+
+            if (Cleaned.StartsWith("0o", StringComparison.OrdinalIgnoreCase))
+            {
+
+                try
+                {
+                    Result = Convert.ToInt64(Cleaned.Substring(2), 8);
+
+                    return true;
+                }
+                catch (Exception)
+                {
+                    Result = 0;
+
+                    return false;
+                }
+
+            }
+
+            return long.TryParse(
+                Cleaned,
+                System.Globalization.NumberStyles.Integer,
+                System.Globalization.CultureInfo.InvariantCulture,
+                out Result
+            );
+        }
+
+        private static IEnumerable<string> MappingKeys(YamlMappingNode Mapping)
+
+        {
+            foreach (KeyValuePair<YamlNode, YamlNode> Pair in Mapping.Children)
+            {
+
+                if (Pair.Key is YamlScalarNode KeyScalar)
+                {
+                    yield return ScalarText(KeyScalar);
+                }
+
+            }
+
+        }
+
+        private static IEnumerable<string> ObjectKeys(JsonElement Object)
+
+        {
+            foreach (JsonProperty Property in Object.EnumerateObject())
+            {
+                yield return Property.Name;
+            }
+
+        }
+
+        private static string JoinAvailable(IEnumerable<string> Names)
+
+        {
+            List<string> Taken = Names.Take(20).ToList();
+
+            return Taken.Count == 0 ? "(none)" : string.Join(", ", Taken);
+        }
+
+        private static string ChildPathSuffix(string Name)
+
+        {
+            bool Simple = Name.Length > 0
+                && Name.All(Character =>
+                    char.IsLetterOrDigit(Character) || Character == '_'
+                );
+
+            return Simple
+                ? "." + Name
+                : $"[\"{Name.Replace("\\", "\\\\").Replace("\"", "\\\"")}\"]";
+        }
+
+        private static string RenderJsonElement(JsonElement Element)
+
+        {
+            using MemoryStream Stream = new();
+
+            using (Utf8JsonWriter Writer = new(
+                Stream,
+                new JsonWriterOptions
+                {
+                    Indented = true,
+                    Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+                }
+            ))
+            {
+                Element.WriteTo(Writer);
+            }
+
+            return Encoding.UTF8.GetString(Stream.ToArray());
+        }
+
+        private static List<PathToken> ParsePathTokens(string? PathExpression, string Format)
+
+        {
+            string Text = PathExpression?.Trim() ?? string.Empty;
+
+            if (Text.Length == 0 || Text is "$" or "/")
+            {
+                return [];
+            }
+
+            List<PathToken> Tokens = [];
+
+            if (Text.Contains('/'))
+            {
+                foreach (string RawSegment in Text.Split('/', StringSplitOptions.RemoveEmptyEntries))
+                {
+
+                    if (RawSegment == "$")
+                    {
+                        continue;
+                    }
+
+                    if (RawSegment.StartsWith('@'))
+                    {
+                        Tokens.Add(new PathToken(RawSegment.Substring(1), null, true));
+
+                        continue;
+                    }
+
+                    (string Name, int? Index) = ParseSegment(RawSegment, Format == "XML");
+
+                    Tokens.Add(new PathToken(Name, Index, false));
+                }
+
+                return Tokens;
+            }
+
+            int Position = 0;
+
+            if (Text.StartsWith('$'))
+            {
+                Position = 1;
+            }
+
+            while (Position < Text.Length)
+            {
+                if (Text[Position] == '.')
+                {
+                    Position++;
+
+                    continue;
+                }
+
+                if (Text[Position] == '[')
+                {
+                    int Close = Text.IndexOf(']', Position);
+
+                    if (Close < 0)
+                    {
+
+                        throw new StructuredException(
+                            "InvalidParameters",
+                            $"Path expression '{PathExpression}' has an unterminated '[' segment."
+                        );
+
+                    }
+
+                    string Inner = Text.Substring(Position + 1, Close - Position - 1).Trim();
+
+                    if (
+                        Inner.Length >= 2
+                        && Inner[0] == '"'
+                        && Inner[Inner.Length - 1] == '"'
+                    )
+                    {
+                        Tokens.Add(new PathToken(Inner.Substring(1, Inner.Length - 2), null, false));
+                    }
+                    else if (
+                        int.TryParse(
+                            Inner,
+                            System.Globalization.NumberStyles.Integer,
+                            System.Globalization.CultureInfo.InvariantCulture,
+                            out int ParsedIndex
+                        )
+                    )
+                    {
+                        Tokens.Add(new PathToken(string.Empty, ParsedIndex, false));
+                    }
+                    else
+                    {
+
+                        throw new StructuredException(
+                            "InvalidParameters",
+                            $"Path expression '{PathExpression}' has an invalid '[' segment."
+                        );
+
+                    }
+
+                    Position = Close + 1;
+
+                    continue;
+                }
+
+                int Start = Position;
+
+                while (
+                    Position < Text.Length
+                    && Text[Position] != '.'
+                    && Text[Position] != '['
+                )
+                {
+                    Position++;
+                }
+
+                string Name = Text.Substring(Start, Position - Start).Trim();
+
+                if (Name.Length > 0)
+                {
+                    Tokens.Add(new PathToken(Name, null, Name.StartsWith('@')));
+                }
+
+            }
+
+            return Tokens;
+        }
+
+        private static (string Name, int? Index) ParseSegment(string Segment, bool XmlOneBased)
+
+        {
+            int Bracket = Segment.IndexOf('[');
+
+            if (Bracket < 0)
+            {
+                return (Segment, null);
+            }
+
+            if (
+                !Segment.EndsWith(']')
+                || !int.TryParse(
+                    Segment.Substring(Bracket + 1, Segment.Length - Bracket - 2),
+                    System.Globalization.NumberStyles.Integer,
+                    System.Globalization.CultureInfo.InvariantCulture,
+                    out int Parsed
+                )
+            )
+            {
+
+                throw new StructuredException(
+                    "InvalidParameters",
+                    $"Path segment '{Segment}' is malformed."
+                );
+
+            }
+
+            return (Segment.Substring(0, Bracket), XmlOneBased ? Parsed - 1 : Parsed);
+        }
+
+        private static StructuredException PathNotFound(string Message)
+
+        {
+            return new StructuredException("PathNotFound", Message);
+        }
+
+        private static string DetectFormat(string Requested, string Path, string Text)
+
+        {
+            string Normalized = Requested.Trim().ToUpperInvariant();
+
+            if (Normalized is "JSON" or "XML" or "YAML")
+            {
+                return Normalized;
+            }
+
+            if (Normalized != "AUTO" && Normalized.Length > 0)
+            {
+
+                throw new StructuredException(
+                    "InvalidParameters",
+                    $"Format '{Requested}' is not supported. Supported values: Auto, JSON, XML, YAML."
+                );
+
+            }
+
+            string Extension = System.IO.Path.GetExtension(Path).ToUpperInvariant();
+
+            if (Extension == ".JSON")
+            {
+                return "JSON";
+            }
+
+            if (Extension == ".XML")
+            {
+                return "XML";
+            }
+
+            if (Extension is ".YAML" or ".YML")
+            {
+                return "YAML";
+            }
+
+            string Sniff = Text.TrimStart();
+
+            if (Sniff.StartsWith('{') || Sniff.StartsWith('['))
+            {
+                return "JSON";
+            }
+
+            if (Sniff.StartsWith('<'))
+            {
+                return "XML";
+            }
+
+            return "YAML";
+        }
+
+        private static string DecodeText(byte[] Bytes)
+
+        {
+            try
+            {
+
+                if (
+                    Bytes.Length >= 3
+                    && Bytes[0] == 0xEF
+                    && Bytes[1] == 0xBB
+                    && Bytes[2] == 0xBF
+                )
+                {
+                    return new UTF8Encoding(false, true).GetString(Bytes, 3, Bytes.Length - 3);
+                }
+
+                if (Bytes.Length >= 2 && Bytes[0] == 0xFF && Bytes[1] == 0xFE)
+                {
+                    return Encoding.Unicode.GetString(Bytes, 2, Bytes.Length - 2);
+                }
+
+                if (Bytes.Length >= 2 && Bytes[0] == 0xFE && Bytes[1] == 0xFF)
+                {
+                    return Encoding.BigEndianUnicode.GetString(Bytes, 2, Bytes.Length - 2);
+                }
+
+                return new UTF8Encoding(false, true).GetString(Bytes);
+            }
+            catch (DecoderFallbackException)
+            {
+
+                throw new StructuredException(
+                    "InvalidStructuredData",
+                    "File content is not valid text in a supported encoding."
+                );
+
+            }
+
+        }
+
+        private static byte[] ReadAllBytes(FileStream StreamObject, long Size)
+
+        {
+            _ = StreamObject.Seek(0, SeekOrigin.Begin);
+            byte[] Bytes = new byte[(int)Size];
+            int Total = 0;
+
+            while (Total < Bytes.Length)
+            {
+                int ReadNow = StreamObject.Read(Bytes, Total, Bytes.Length - Total);
+
+                if (ReadNow == 0)
+                {
+
+                    throw new StructuredException(
+                        "InvalidStructuredData",
+                        "The file ended before the declared size; it may be truncated."
+                    );
+
+                }
+
+                Total += ReadNow;
+            }
+
+            return Bytes;
+        }
+
+    }
+
+}
