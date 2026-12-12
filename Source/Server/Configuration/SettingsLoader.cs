@@ -1,15 +1,18 @@
-using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
+
 using System.Text;
-using OpenGate.Server.Security;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 
+using OpenGate.Server.Security;
+
 namespace OpenGate.Server.Configuration
+
 {
     internal enum SettingsLoadStatus
+
     {
         Loaded,
         Created,
@@ -17,31 +20,35 @@ namespace OpenGate.Server.Configuration
     }
 
     internal sealed class SettingsLoadResult
+
     {
         internal SettingsLoadResult(
             SettingsLoadStatus Status,
             ServerSettings? Settings,
             string? ErrorMessage,
-            string ConfigPath,
+            string ConfigurationPath,
             Exception? LoadException = null
         )
+
         {
             this.Status = Status;
             this.Settings = Settings;
             this.ErrorMessage = ErrorMessage;
-            this.ConfigPath = ConfigPath;
+            this.ConfigurationPath = ConfigurationPath;
             this.LoadException = LoadException;
+
         }
 
         internal SettingsLoadStatus Status { get; }
         internal ServerSettings? Settings { get; }
         internal string? ErrorMessage { get; }
-        internal string ConfigPath { get; }
+        internal string ConfigurationPath { get; }
         internal Exception? LoadException { get; }
         internal bool IsUsable => Settings != null && Status != SettingsLoadStatus.Invalid;
     }
 
     internal enum SettingsUpdateStatus
+
     {
         Updated,
         AlreadyValid,
@@ -50,6 +57,7 @@ namespace OpenGate.Server.Configuration
     }
 
     internal sealed class SettingsUpdateResult
+
     {
         internal SettingsUpdateResult(
             SettingsUpdateStatus Status,
@@ -57,11 +65,13 @@ namespace OpenGate.Server.Configuration
             string? ErrorMessage,
             string? BackupPath = null
         )
+
         {
             this.Status = Status;
             this.Settings = Settings;
             this.ErrorMessage = ErrorMessage;
             this.BackupPath = BackupPath;
+
         }
 
         internal SettingsUpdateStatus Status { get; }
@@ -71,92 +81,121 @@ namespace OpenGate.Server.Configuration
     }
 
     internal static partial class SettingsLoader
-    {
-        private static readonly object SettingsSyncLock = new();
-        private static Mutex? SettingsMutex;
-        private const string ConfigFileName = "Configuration.json";
-        private const string PreviousConfigFileName = "config.json";
-        private const string LegacyWorkspaceFileName = "Workspace.json";
-        private static readonly object ConfigMigrationLock = new();
-        private static bool ConfigMigrationChecked;
 
-        internal static string GetConfigDirectory()
+    {
+        private static Mutex? SettingsMutex;
+        private static readonly object SettingsSyncLock = new();
+
+        private const string ConfigurationFileName = "Configuration.json";
+        private const string LegacyWorkspaceFileName = "Workspace.json";
+        private const string PreviousConfigurationFileName = "config.json";
+
+        private static readonly object ConfigurationMigrationLock = new();
+        private static bool ConfigurationMigrationChecked;
+
+        internal static string GetConfigurationDirectory()
+
         {
-            string DirectoryPath = ResolveConfigDirectory();
-            EnsureConfigMigrated(DirectoryPath);
+            string DirectoryPath = ResolveConfigurationDirectory();
+
+            EnsureConfigurationMigrated(DirectoryPath);
+
             return DirectoryPath;
+
         }
 
-        private static string ResolveConfigDirectory()
+        private static string ResolveConfigurationDirectory()
+
         {
             string? OverrideDirectory = Environment.GetEnvironmentVariable(
                 "OPEN_GATE_CONFIG_DIRECTORY"
             );
+
             if (!string.IsNullOrWhiteSpace(OverrideDirectory))
+
             {
-                if (!Path.IsPathRooted(OverrideDirectory))
-                {
-                    throw new InvalidOperationException(
+                return !Path.IsPathRooted(OverrideDirectory)
+                    ? throw new InvalidOperationException(
                         "OPEN_GATE_CONFIG_DIRECTORY must be an absolute path."
-                    );
-                }
-                return OverrideDirectory;
+                    )
+                    : OverrideDirectory;
+
             }
+
             string Text = Environment.GetFolderPath(
                 Environment.SpecialFolder.CommonApplicationData
             );
-            if (string.IsNullOrWhiteSpace(Text) || !Path.IsPathRooted(Text))
-            {
-                throw new InvalidOperationException(
+
+            return string.IsNullOrWhiteSpace(Text) || !Path.IsPathRooted(Text)
+                ? throw new InvalidOperationException(
                     "Could not determine the machine-wide app data folder for local configuration."
-                );
-            }
-            return Path.Combine(Text, "Open-Gate");
+                )
+                : Path.Combine(Text, "Open-Gate");
+
         }
 
-        private static List<string> GetConfigMigrationCandidates(string DirectoryPath)
+        private static List<string> GetConfigurationMigrationCandidates(string DirectoryPath)
+
         {
             if (
                 !string.IsNullOrWhiteSpace(
                     Environment.GetEnvironmentVariable("OPEN_GATE_CONFIG_DIRECTORY")
                 )
             )
+
             {
                 return [
-                    Path.Combine(DirectoryPath, PreviousConfigFileName),
+                    Path.Combine(DirectoryPath, PreviousConfigurationFileName),
                     Path.Combine(DirectoryPath, LegacyWorkspaceFileName),
                 ];
+
             }
-            List<string> Candidates = [Path.Combine(DirectoryPath, PreviousConfigFileName)];
+
+            List<string> Candidates = [Path.Combine(DirectoryPath, PreviousConfigurationFileName)];
             string LocalAppData = Environment.GetFolderPath(
                 Environment.SpecialFolder.LocalApplicationData
             );
+
             if (!string.IsNullOrWhiteSpace(LocalAppData) && Path.IsPathRooted(LocalAppData))
+
             {
-                Candidates.Add(Path.Combine(LocalAppData, "Open-Gate", ConfigFileName));
+                Candidates.Add(Path.Combine(LocalAppData, "Open-Gate", ConfigurationFileName));
             }
+
             string Personal = Environment.GetFolderPath(Environment.SpecialFolder.Personal);
+
             if (string.IsNullOrWhiteSpace(Personal))
+
             {
                 Personal = Path.Combine(
                     Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
                     "Documents"
                 );
+
             }
+
             if (!string.IsNullOrWhiteSpace(Personal) && Path.IsPathRooted(Personal))
+
             {
                 Candidates.Add(Path.Combine(Personal, "Open-Gate", LegacyWorkspaceFileName));
             }
+
             return Candidates;
+
         }
 
         private static void TryDeleteEmptyDirectory(string? DirectoryPath)
+
         {
             if (string.IsNullOrEmpty(DirectoryPath) || !Directory.Exists(DirectoryPath))
+
             {
                 return;
+
             }
+
             try
+
             {
                 Directory.Delete(DirectoryPath, recursive: false);
             }
@@ -164,44 +203,50 @@ namespace OpenGate.Server.Configuration
         }
 
         private static void TryDeleteFileAndEmptyDirectory(string PathToDelete)
+
         {
             try
+
             {
                 if (File.Exists(PathToDelete))
+
                 {
                     File.Delete(PathToDelete);
                 }
+
             }
             catch (Exception Ex) when (Ex is IOException or UnauthorizedAccessException) { }
+
             TryDeleteEmptyDirectory(Path.GetDirectoryName(PathToDelete));
+
         }
 
-        // One-time migration to the machine-global configuration file
-        // (%ProgramData%\Open-Gate\Configuration.json): an existing
-        // global file wins and any previous-name/per-user/legacy
-        // leftovers are removed; otherwise the first existing previous
-        // config (same folder's old name, then per-user app data, then
-        // the legacy Documents file) is copied through a flushed temp
-        // file, moved into place, directory-flushed, and its source
-        // removed. Any failure leaves the source in place and
-        // GetConfigPath falls back to it.
+        private static void EnsureConfigurationMigrated(string DirectoryPath)
 
-        private static void EnsureConfigMigrated(string DirectoryPath)
         {
-            lock (ConfigMigrationLock)
+            lock (ConfigurationMigrationLock)
+
             {
-                if (ConfigMigrationChecked)
+                if (ConfigurationMigrationChecked)
+
                 {
                     return;
+
                 }
-                ConfigMigrationChecked = true;
+
+                ConfigurationMigrationChecked = true;
+
                 try
+
                 {
-                    string ActivePath = Path.Combine(DirectoryPath, ConfigFileName);
-                    List<string> Candidates = GetConfigMigrationCandidates(DirectoryPath);
+                    string ActivePath = Path.Combine(DirectoryPath, ConfigurationFileName);
+                    List<string> Candidates = GetConfigurationMigrationCandidates(DirectoryPath);
+
                     if (File.Exists(ActivePath))
+
                     {
                         foreach (string Candidate in Candidates)
+
                         {
                             if (
                                 !string.Equals(
@@ -210,24 +255,38 @@ namespace OpenGate.Server.Configuration
                                     StringComparison.OrdinalIgnoreCase
                                 )
                             )
+
                             {
                                 TryDeleteFileAndEmptyDirectory(Candidate);
                             }
+
                         }
+
                         return;
+
                     }
+
                     string? SourcePath = Candidates.FirstOrDefault(File.Exists);
+
                     if (SourcePath == null)
+
                     {
                         foreach (string Candidate in Candidates)
+
                         {
                             TryDeleteEmptyDirectory(Path.GetDirectoryName(Candidate));
                         }
+
                         return;
+
                     }
-                    Directory.CreateDirectory(DirectoryPath);
-                    string TempPath = ActivePath + ".migrate-" + Guid.NewGuid().ToString("N");
-                    using (FileStream TempStream = new(TempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+
+                    _ = Directory.CreateDirectory(DirectoryPath);
+
+                    string TemporaryPath = ActivePath + ".migrate-" + Guid.NewGuid().ToString("N");
+
+                    using (FileStream TemporaryStream = new(TemporaryPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+
                     {
                         using FileStream SourceStream = new(
                             SourcePath,
@@ -235,21 +294,29 @@ namespace OpenGate.Server.Configuration
                             FileAccess.Read,
                             FileShare.ReadWrite
                         );
-                        SourceStream.CopyTo(TempStream);
-                        TempStream.Flush(flushToDisk: true);
+
+                        SourceStream.CopyTo(TemporaryStream);
+                        TemporaryStream.Flush(flushToDisk: true);
                     }
-                    File.Move(TempPath, ActivePath, overwrite: false);
-                    FlushConfigDirectoryDurable(ActivePath);
+
+                    File.Move(TemporaryPath, ActivePath, overwrite: false);
+                    FlushConfigurationDirectoryDurable(ActivePath);
+
                     bool MigratedUsable = false;
+
                     try
+
                     {
                         string MigratedContents = File.ReadAllText(ActivePath);
                         ServerSettings ParsedSettings = ParseSettings(
                             MigratedContents,
                             out _
                         );
+
                         MigratedUsable = true;
+
                         string CanonicalContents = SerializeSettings(ParsedSettings);
+
                         if (
                             !string.Equals(
                                 MigratedContents,
@@ -257,17 +324,21 @@ namespace OpenGate.Server.Configuration
                                 StringComparison.Ordinal
                             )
                         )
+
                         {
-                            string NormalizedTempPath =
+                            string NormalizedTemporaryPath =
                                 ActivePath + ".migrate-" + Guid.NewGuid().ToString("N") + ".tmp";
+
                             using (FileStream NormalizedStream = new(
-                                NormalizedTempPath,
+                                NormalizedTemporaryPath,
                                 FileMode.CreateNew,
                                 FileAccess.Write,
                                 FileShare.None
                             ))
+
                             {
                                 byte[] CanonicalBytes = Encoding.UTF8.GetBytes(CanonicalContents);
+
                                 NormalizedStream.Write(
                                     CanonicalBytes,
                                     0,
@@ -275,13 +346,15 @@ namespace OpenGate.Server.Configuration
                                 );
                                 NormalizedStream.Flush(flushToDisk: true);
                             }
+
                             File.Move(
-                                NormalizedTempPath,
+                                NormalizedTemporaryPath,
                                 ActivePath,
                                 overwrite: true
                             );
-                            FlushConfigDirectoryDurable(ActivePath);
+                            FlushConfigurationDirectoryDurable(ActivePath);
                         }
+
                     }
                     catch (Exception Ex)
                         when (Ex is IOException
@@ -289,14 +362,12 @@ namespace OpenGate.Server.Configuration
                             or JsonException
                             or ArgumentException)
                     { }
-                    // Legacy sources are deleted only when the migrated
-                    // copy demonstrably parses; deleting them after a
-                    // failed parse would destroy the only recoverable
-                    // originals and leave an invalid authoritative file.
 
                     if (MigratedUsable)
+
                     {
                         foreach (string Candidate in Candidates)
+
                         {
                             if (
                                 !string.Equals(
@@ -305,148 +376,195 @@ namespace OpenGate.Server.Configuration
                                     StringComparison.OrdinalIgnoreCase
                                 )
                             )
+
                             {
                                 TryDeleteFileAndEmptyDirectory(Candidate);
                             }
+
                         }
+
                     }
+
                 }
                 catch (Exception Ex)
                     when (Ex is IOException or UnauthorizedAccessException or ArgumentException)
                 { }
             }
+
         }
 
-        internal static string GetConfigPath()
+        internal static string GetConfigurationPath()
+
         {
-            string DirectoryPath = GetConfigDirectory();
-            string ActivePath = Path.Combine(DirectoryPath, ConfigFileName);
+            string DirectoryPath = GetConfigurationDirectory();
+            string ActivePath = Path.Combine(DirectoryPath, ConfigurationFileName);
+
             if (File.Exists(ActivePath))
+
             {
                 return ActivePath;
+
             }
-            foreach (string Candidate in GetConfigMigrationCandidates(DirectoryPath))
+
+            foreach (string Candidate in GetConfigurationMigrationCandidates(DirectoryPath))
+
             {
                 if (File.Exists(Candidate))
+
                 {
                     return Candidate;
+
                 }
+
             }
+
             return ActivePath;
+
         }
 
         internal static ServerSettings LoadOrCreate()
+
         {
             SettingsLoadResult Result = LoadOrCreateDetailed();
-            if (!Result.IsUsable)
-            {
-                throw new InvalidOperationException(
+
+            return !Result.IsUsable
+                ? throw new InvalidOperationException(
                     "Local configuration could not be loaded.",
                     Result.LoadException
-                );
-            }
-            return Result.Settings!;
+                )
+                : Result.Settings!;
+
         }
 
         internal static SettingsLoadResult LoadOrCreateDetailed()
+
         {
             lock (SettingsSyncLock)
+
             {
                 if (!TryEnterSettingsMutex())
+
                 {
                     return new SettingsLoadResult(
                         SettingsLoadStatus.Invalid,
                         null,
                         "Local configuration recovery is busy.",
-                        TryGetConfigPathOrEmpty()
+                        TryGetConfigurationPathOrEmpty()
                     );
+
                 }
+
                 try
+
                 {
                     JournalRecoveryStatus RecoveryStatus = TryRecoverJournal(
                         out string? RecoveryError,
                         out _
                     );
+
                     if (
                         RecoveryStatus is JournalRecoveryStatus.Blocked
                         or JournalRecoveryStatus.Corrupt
                     )
+
                     {
                         return new SettingsLoadResult(
                             SettingsLoadStatus.Invalid,
                             null,
                             RecoveryError ?? "Local configuration recovery is unresolved.",
-                            TryGetConfigPathOrEmpty()
+                            TryGetConfigurationPathOrEmpty()
                         );
+
                     }
+
                     SettingsLoadResult Result = LoadDetailed(
                         CreateIfMissing: true,
                         out _,
                         out bool Migrated
                     );
+
                     if (Result.IsUsable && Migrated)
+
                     {
-                        TryStripLegacyKeysOnDisk(Result.ConfigPath);
+                        TryStripLegacyKeysOnDisk(Result.ConfigurationPath);
                     }
+
                     return Result;
+
                 }
                 finally
+
                 {
                     ExitSettingsMutex();
                 }
+
             }
+
         }
 
         internal static SettingsLoadResult LoadExistingDetailed()
+
         {
             lock (SettingsSyncLock)
+
             {
                 if (!TryEnterSettingsMutex())
+
                 {
                     return new SettingsLoadResult(
                         SettingsLoadStatus.Invalid,
                         null,
                         "Local configuration recovery is busy.",
-                        TryGetConfigPathOrEmpty()
+                        TryGetConfigurationPathOrEmpty()
                     );
+
                 }
+
                 try
+
                 {
                     JournalRecoveryStatus RecoveryStatus = TryRecoverJournal(
                         out string? RecoveryError,
                         out _
                     );
-                    if (
-                        RecoveryStatus is JournalRecoveryStatus.Blocked
+
+                    return RecoveryStatus is JournalRecoveryStatus.Blocked
                         or JournalRecoveryStatus.Corrupt
-                    )
-                    {
-                        return new SettingsLoadResult(
+                        ? new SettingsLoadResult(
                             SettingsLoadStatus.Invalid,
                             null,
                             RecoveryError ?? "Local configuration recovery is unresolved.",
-                            TryGetConfigPathOrEmpty()
-                        );
-                    }
-                    return LoadDetailed(CreateIfMissing: false, out _, out _);
+                            TryGetConfigurationPathOrEmpty()
+                        )
+                        : LoadDetailed(CreateIfMissing: false, out _, out _);
+
                 }
                 finally
+
                 {
                     ExitSettingsMutex();
                 }
+
             }
+
         }
 
-        private static string TryGetConfigPathOrEmpty()
+        private static string TryGetConfigurationPathOrEmpty()
+
         {
             try
+
             {
-                return GetConfigPath();
+                return GetConfigurationPath();
+
             }
             catch (Exception)
+
             {
                 return string.Empty;
+
             }
+
         }
 
         private static SettingsLoadResult LoadDetailed(
@@ -454,15 +572,21 @@ namespace OpenGate.Server.Configuration
             out string? ContentsSnapshot,
             out bool Migrated
         )
+
         {
             ContentsSnapshot = null;
             Migrated = false;
-            string ConfigPath;
+
+            string ConfigurationPath;
+
             try
+
             {
-                ConfigPath = GetConfigPath();
+                ConfigurationPath = GetConfigurationPath();
+
             }
             catch (Exception Ex)
+
             {
                 return new SettingsLoadResult(
                     SettingsLoadStatus.Invalid,
@@ -471,100 +595,125 @@ namespace OpenGate.Server.Configuration
                     string.Empty,
                     Ex
                 );
+
             }
+
             Exception? LastException = null;
+
             for (int Attempt = 1; Attempt <= 5; Attempt++)
+
             {
                 try
+
                 {
-                    _ = Directory.CreateDirectory(GetConfigDirectory());
-                    if (!File.Exists(ConfigPath))
+                    _ = Directory.CreateDirectory(GetConfigurationDirectory());
+
+                    if (!File.Exists(ConfigurationPath))
+
                     {
                         if (!CreateIfMissing)
-                        {
-                            // A cooperative writer replacing the file can
-                            // leave a brief instant where the destination
-                            // path does not exist; retry before declaring
-                            // the configuration missing.
 
+                        {
                             LastException = new FileNotFoundException(
                                 "Local configuration is missing."
                             );
+
                             if (Attempt >= 5)
+
                             {
                                 return new SettingsLoadResult(
                                     SettingsLoadStatus.Invalid,
                                     null,
                                     LastException.Message,
-                                    ConfigPath,
+                                    ConfigurationPath,
                                     LastException
                                 );
-                            }
-                            Thread.Sleep(30);
-                            continue;
-                        }
-                        if (File.Exists(GetJournalPath(ConfigPath)))
-                        {
-                            // A recovery journal appeared after the gate
-                            // check: never fall through to first-run
-                            // creation while recovery is unresolved.
 
+                            }
+
+                            Thread.Sleep(30);
+
+                            continue;
+
+                        }
+
+                        if (File.Exists(GetJournalPath(ConfigurationPath)))
+
+                        {
                             LastException = new IOException(
                                 "Local configuration recovery is pending."
                             );
+
                             if (Attempt >= 5)
+
                             {
                                 return new SettingsLoadResult(
                                     SettingsLoadStatus.Invalid,
                                     null,
                                     LastException.Message,
-                                    ConfigPath,
+                                    ConfigurationPath,
                                     LastException
                                 );
-                            }
-                            Thread.Sleep(30);
-                            continue;
-                        }
-                        ServerSettings CreatedSettings = CreateDefaultSettings();
-                        if (!TryCreateSettings(CreatedSettings))
-                        {
-                            // Another writer created the file first; retry
-                            // the load so the existing file is read instead
-                            // of being overwritten with defaults.
 
+                            }
+
+                            Thread.Sleep(30);
+
+                            continue;
+
+                        }
+
+                        ServerSettings CreatedSettings = CreateDefaultSettings();
+
+                        if (!TryCreateSettings(CreatedSettings))
+
+                        {
                             LastException = new IOException(
                                 "Local configuration was created by another writer."
                             );
+
                             if (Attempt >= 5)
+
                             {
                                 return new SettingsLoadResult(
                                     SettingsLoadStatus.Invalid,
                                     null,
                                     LastException.Message,
-                                    ConfigPath,
+                                    ConfigurationPath,
                                     LastException
                                 );
+
                             }
+
                             Thread.Sleep(30);
+
                             continue;
+
                         }
+
                         ContentsSnapshot = SerializeSettings(CreatedSettings);
+
                         return new SettingsLoadResult(
                             SettingsLoadStatus.Created,
                             CreatedSettings,
                             null,
-                            ConfigPath
+                            ConfigurationPath
                         );
+
                     }
-                    string Contents = ReadConfigContents(ConfigPath);
+
+                    string Contents = ReadConfigurationContents(ConfigurationPath);
                     ServerSettings ParsedSettings = ParseSettings(Contents, out Migrated);
+
                     ContentsSnapshot = Contents;
+
                     return new SettingsLoadResult(
                         SettingsLoadStatus.Loaded,
                         ParsedSettings,
                         null,
-                        ConfigPath
+                        ConfigurationPath
                     );
+
                 }
                 catch (Exception Ex)
                     when (Ex is IOException
@@ -572,166 +721,214 @@ namespace OpenGate.Server.Configuration
                         or JsonException
                         or ArgumentException
                         or NotSupportedException)
+
                 {
                     LastException = Ex;
+
                     if (Attempt >= 5)
+
                     {
                         return new SettingsLoadResult(
                             SettingsLoadStatus.Invalid,
                             null,
                             Ex.Message,
-                            ConfigPath,
+                            ConfigurationPath,
                             Ex
                         );
+
                     }
-                    // The file is rewritten by the settings UI and read on
-                    // every tool call; a lock or partial write observed here
-                    // is usually transient, so retry briefly before failing
-                    // closed.
 
                     Thread.Sleep(30);
                 }
+
             }
+
             return new SettingsLoadResult(
                 SettingsLoadStatus.Invalid,
                 null,
                 LastException?.Message ?? "Local configuration could not be loaded.",
-                ConfigPath,
+                ConfigurationPath,
                 LastException
             );
+
         }
 
-        private static string ReadConfigContents(string ConfigPath)
+        private static string ReadConfigurationContents(string ConfigurationPath)
+
         {
-            using FileStream ConfigStream = new(
-                ConfigPath,
+            using FileStream ConfigurationStream = new(
+                ConfigurationPath,
                 FileMode.Open,
                 FileAccess.Read,
                 FileShare.ReadWrite | FileShare.Delete
             );
-            using StreamReader Reader = new(ConfigStream);
+            using StreamReader Reader = new(ConfigurationStream);
+
             return Reader.ReadToEnd();
+
         }
 
         private static ServerSettings ParseSettings(string Contents, out bool Migrated)
+
         {
             using JsonDocument Document = JsonDocument.Parse(Contents);
+
             EnsureNoDuplicateProperties(Document.RootElement);
             EnsureRequiredSections(Document.RootElement);
+
             Migrated = TryStripLegacyLimitKeys(Contents, out string EffectiveContents);
+
             ServerSettings? Deserialized = JsonSerializer.Deserialize<ServerSettings>(
                 EffectiveContents,
                 CreateJSONOptions()
             );
-            if (Deserialized == null)
-            {
-                throw new JsonException("Configuration file must contain a JSON object.");
-            }
-            return NormalizeSettings(Deserialized);
+
+            return Deserialized == null
+                ? throw new JsonException("Configuration file must contain a JSON object.")
+                : NormalizeSettings(Deserialized);
+
         }
 
         private static bool TryCreateSettings(ServerSettings Settings)
+
         {
             lock (SettingsSyncLock)
+
             {
                 if (!TryEnterSettingsMutex())
+
                 {
                     return false;
+
                 }
+
                 try
+
                 {
-                    _ = Directory.CreateDirectory(GetConfigDirectory());
-                    string ConfigPath = GetConfigPath();
-                    if (File.Exists(ConfigPath))
+                    _ = Directory.CreateDirectory(GetConfigurationDirectory());
+
+                    string ConfigurationPath = GetConfigurationPath();
+
+                    if (File.Exists(ConfigurationPath))
+
                     {
                         return false;
+
                     }
+
                     string Contents = SerializeSettings(Settings);
                     string TemporaryPath =
-                        ConfigPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                        ConfigurationPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+
                     try
+
                     {
                         WriteTemporaryContents(TemporaryPath, Contents);
-                        // No-overwrite move: fails instead of replacing a
-                        // configuration another writer created first.
 
-                        File.Move(TemporaryPath, ConfigPath, overwrite: false);
-                        FlushConfigDirectoryDurable(ConfigPath);
+                        File.Move(TemporaryPath, ConfigurationPath, overwrite: false);
+                        FlushConfigurationDirectoryDurable(ConfigurationPath);
+
                         return true;
+
                     }
                     catch (Exception Ex)
                         when (Ex is IOException or UnauthorizedAccessException)
+
                     {
                         try
+
                         {
                             File.Delete(TemporaryPath);
                         }
                         catch (Exception) { }
+
                         return false;
+
                     }
+
                 }
                 finally
+
                 {
                     ExitSettingsMutex();
                 }
+
             }
+
         }
 
-        private static void TryStripLegacyKeysOnDisk(string ConfigPath)
+        private static void TryStripLegacyKeysOnDisk(string ConfigurationPath)
+
         {
             JournalRecoveryStatus RecoveryStatus = TryRecoverJournal(out _, out _);
+
             if (
                 RecoveryStatus is JournalRecoveryStatus.Blocked
                 or JournalRecoveryStatus.Corrupt
             )
+
             {
                 return;
+
             }
-            // Migration rewrites the latest on-disk contents with legacy
-            // keys removed (rather than saving a loaded snapshot), under a
-            // deny-write guard held while the snapshot is read and the
-            // replacement prepared, with verification after the replace,
-            // so a concurrent external edit is re-read and re-stripped
-            // instead of being overwritten.
 
             lock (SettingsSyncLock)
+
             {
                 if (!TryEnterSettingsMutex())
+
                 {
                     return;
+
                 }
+
                 try
+
                 {
                     for (int Attempt = 1; Attempt <= 5; Attempt++)
+
                     {
                         try
+
                         {
-                            using ConfigGuardHandle? Guard = TryAcquireConfigGuard(
-                                ConfigPath
+                            using ConfigurationGuardHandle? Guard = TryAcquireConfigurationGuard(
+                                ConfigurationPath
                             );
                             if (Guard == null)
+
                             {
                                 Thread.Sleep(50);
+
                                 continue;
+
                             }
+
                             string LatestContents = Guard.ReadSnapshot();
+
                             if (
                                 !TryStripLegacyLimitKeys(
                                     LatestContents,
                                     out string EffectiveContents
                                 )
                             )
+
                             {
                                 return;
+
                             }
+
                             string ContentsToWrite = EffectiveContents;
+
                             try
+
                             {
                                 ServerSettings ParsedSettings = ParseSettings(
                                     EffectiveContents,
                                     out _
                                 );
+
                                 ContentsToWrite = SerializeSettings(ParsedSettings);
+
                             }
                             catch (Exception Ex)
                                 when (Ex is JsonException
@@ -742,68 +939,86 @@ namespace OpenGate.Server.Configuration
                             if (
                                 !TryWriteContentsGuarded(
                                     Guard,
-                                    ConfigPath,
+                                    ConfigurationPath,
                                     ContentsToWrite,
                                     out string JournalError,
                                     out _
                                 )
                             )
+
                             {
                                 throw new IOException(JournalError);
+
                             }
+
                             return;
+
                         }
                         catch (Exception Ex)
                             when (Ex is IOException
                                 or UnauthorizedAccessException
                                 or JsonException)
+
                         {
                             if (Attempt >= 5)
-                            {
-                                // The normalized settings remain valid in
-                                // memory and the strip is retried on the
-                                // next load, so a failed migration rewrite
-                                // never invalidates this load.
 
+                            {
                                 return;
+
                             }
+
                             Thread.Sleep(50);
                         }
+
                     }
+
                 }
                 finally
+
                 {
                     ExitSettingsMutex();
                 }
+
             }
+
         }
 
         internal static SettingsUpdateResult UpdateSettings(Action<ServerSettings> Mutator)
+
         {
             lock (SettingsSyncLock)
+
             {
                 if (!TryEnterSettingsMutex())
+
                 {
                     return new SettingsUpdateResult(
                         SettingsUpdateStatus.SaveFailed,
                         null,
                         "Timed out waiting to update local configuration."
                     );
+
                 }
+
                 try
+
                 {
                     string? PendingIntendedContents = null;
                     string? PendingTransactionId = null;
+
                     for (int Attempt = 1; Attempt <= 5; Attempt++)
+
                     {
                         JournalRecoveryStatus RecoveryStatus = TryRecoverJournal(
                             out string? RecoveryError,
                             out string? RecoveredTransactionID
                         );
+
                         if (
                             RecoveryStatus is JournalRecoveryStatus.Blocked
                             or JournalRecoveryStatus.Corrupt
                         )
+
                         {
                             return new SettingsUpdateResult(
                                 SettingsUpdateStatus.InvalidConfiguration,
@@ -811,13 +1026,17 @@ namespace OpenGate.Server.Configuration
                                 RecoveryError
                                     ?? "Local configuration recovery is unresolved."
                             );
+
                         }
+
                         SettingsLoadResult Current = LoadDetailed(
                             CreateIfMissing: false,
                             out string? ContentsSnapshot,
                             out _
                         );
+
                         if (!Current.IsUsable)
+
                         {
                             return new SettingsUpdateResult(
                                 SettingsUpdateStatus.InvalidConfiguration,
@@ -825,7 +1044,9 @@ namespace OpenGate.Server.Configuration
                                 Current.ErrorMessage
                                     ?? "Local configuration could not be loaded."
                             );
+
                         }
+
                         if (
                             PendingIntendedContents != null
                             && RecoveryStatus == JournalRecoveryStatus.Recovered
@@ -843,86 +1064,98 @@ namespace OpenGate.Server.Configuration
                                 )
                             )
                         )
-                        {
-                            // The previous attempt's journal was replayed by
-                            // the recovery gate above, so its mutation is
-                            // already applied exactly once; do not reapply.
 
+                        {
                             return new SettingsUpdateResult(
                                 SettingsUpdateStatus.Updated,
                                 Current.Settings,
                                 null
                             );
+
                         }
+
                         ServerSettings UpdatedSettings = Current.Settings!;
+
                         try
+
                         {
                             Mutator(UpdatedSettings);
+
                             _ = NormalizeSettings(UpdatedSettings);
+
                         }
                         catch (Exception Ex)
-                        {
-                            // A faulty mutation must fail the save closed
-                            // (file untouched) rather than crash the UI.
 
+                        {
                             return new SettingsUpdateResult(
                                 SettingsUpdateStatus.SaveFailed,
                                 null,
                                 Ex.Message
                             );
-                        }
-                        string IntendedContents = SerializeSettings(UpdatedSettings);
-                        PendingIntendedContents = IntendedContents;
-                        string AttemptTransactionID = string.Empty;
-                        try
-                        {
-                            // Hold a deny-write guard on the destination
-                            // across snapshot comparison, the write itself,
-                            // and verification. The write goes through the
-                            // guarded handle (the same file object), so
-                            // identity, hard links, and metadata are
-                            // preserved by construction, no pathname
-                            // operation occurs after the guard is taken,
-                            // and non-cooperating writers are share-denied
-                            // for the whole update. Readers opening the
-                            // file during the brief guarded write retry
-                            // and then observe the complete new contents.
 
-                            using ConfigGuardHandle? Guard = TryAcquireConfigGuard(
-                                Current.ConfigPath
+                        }
+
+                        string IntendedContents = SerializeSettings(UpdatedSettings);
+
+                        PendingIntendedContents = IntendedContents;
+
+                        string AttemptTransactionID = string.Empty;
+
+                        try
+
+                        {
+                            using ConfigurationGuardHandle? Guard = TryAcquireConfigurationGuard(
+                                Current.ConfigurationPath
                             );
                             if (Guard == null)
+
                             {
                                 if (Attempt >= 5)
+
                                 {
                                     return new SettingsUpdateResult(
                                         SettingsUpdateStatus.SaveFailed,
                                         null,
                                         "Local configuration is busy."
                                     );
+
                                 }
+
                                 Thread.Sleep(50);
+
                                 continue;
+
                             }
+
                             string LatestContents;
+
                             try
+
                             {
                                 LatestContents = Guard.ReadSnapshot();
+
                             }
                             catch (Exception Ex)
                                 when (Ex is IOException or UnauthorizedAccessException)
+
                             {
                                 if (Attempt >= 5)
+
                                 {
                                     return new SettingsUpdateResult(
                                         SettingsUpdateStatus.SaveFailed,
                                         null,
                                         Ex.Message
                                     );
+
                                 }
+
                                 Thread.Sleep(50);
+
                                 continue;
+
                             }
+
                             if (
                                 !string.Equals(
                                     LatestContents,
@@ -930,88 +1163,120 @@ namespace OpenGate.Server.Configuration
                                     StringComparison.Ordinal
                                 )
                             )
+
                             {
                                 continue;
+
                             }
+
                             bool GuardedWriteOk = TryWriteContentsGuarded(
                                 Guard,
-                                Current.ConfigPath,
+                                Current.ConfigurationPath,
                                 IntendedContents,
                                 out string JournalError,
                                 out AttemptTransactionID
                             );
+
                             if (AttemptTransactionID.Length > 0)
+
                             {
                                 PendingTransactionId = AttemptTransactionID;
+
                             }
-                            if (!GuardedWriteOk)
-                            {
-                                throw new IOException(JournalError);
-                            }
-                            return new SettingsUpdateResult(
+
+                            return !GuardedWriteOk
+                                ? throw new IOException(JournalError)
+                                : new SettingsUpdateResult(
                                 SettingsUpdateStatus.Updated,
                                 UpdatedSettings,
                                 null
                             );
+
                         }
                         catch (Exception Ex)
                             when (Ex is IOException or UnauthorizedAccessException)
+
                         {
                             if (AttemptTransactionID.Length > 0)
+
                             {
                                 PendingTransactionId = AttemptTransactionID;
+
                             }
+
                             if (Attempt >= 5)
+
                             {
                                 return new SettingsUpdateResult(
                                     SettingsUpdateStatus.SaveFailed,
                                     null,
                                     Ex.Message
                                 );
+
                             }
+
                             Thread.Sleep(50);
                         }
+
                     }
+
                     return new SettingsUpdateResult(
                         SettingsUpdateStatus.SaveFailed,
                         null,
                         "Local configuration changed repeatedly during update."
                     );
+
                 }
                 finally
+
                 {
                     ExitSettingsMutex();
                 }
+
             }
+
         }
 
         internal static SettingsUpdateResult ResetToRestrictiveDefaults()
+
         {
             lock (SettingsSyncLock)
+
             {
                 if (!TryEnterSettingsMutex())
+
                 {
                     return new SettingsUpdateResult(
                         SettingsUpdateStatus.SaveFailed,
                         null,
                         "Timed out waiting to reset local configuration."
                     );
+
                 }
+
                 try
+
                 {
                     for (int Attempt = 1; Attempt <= 5; Attempt++)
+
                     {
                         SettingsLoadResult Current = LoadExistingDetailed();
+
                         if (Current.IsUsable)
+
                         {
                             return new SettingsUpdateResult(
                                 SettingsUpdateStatus.AlreadyValid,
                                 Current.Settings,
                                 null
                             );
+
                         }
-                        string ConfigPath = Current.ConfigPath;
-                        if (string.IsNullOrWhiteSpace(ConfigPath))
+
+                        string ConfigurationPath = Current.ConfigurationPath;
+
+                        if (string.IsNullOrWhiteSpace(ConfigurationPath))
+
                         {
                             return new SettingsUpdateResult(
                                 SettingsUpdateStatus.SaveFailed,
@@ -1019,39 +1284,55 @@ namespace OpenGate.Server.Configuration
                                 Current.ErrorMessage
                                     ?? "Local configuration path could not be determined."
                             );
+
                         }
+
                         ServerSettings RestrictiveSettings = CreateRestrictiveSettings();
                         string IntendedContents = SerializeSettings(RestrictiveSettings);
                         string TemporaryPath =
-                            ConfigPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                            ConfigurationPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
                         string? AttemptBackupPath = null;
+
                         try
+
                         {
-                            _ = Directory.CreateDirectory(GetConfigDirectory());
-                            if (!File.Exists(ConfigPath))
+                            _ = Directory.CreateDirectory(GetConfigurationDirectory());
+
+                            if (!File.Exists(ConfigurationPath))
+
                             {
-                                ResolvePendingJournalForReset(ConfigPath);
-                                if (!TryWriteJournal(ConfigPath, IntendedContents, out _))
+                                ResolvePendingJournalForReset(ConfigurationPath);
+
+                                if (!TryWriteJournal(ConfigurationPath, IntendedContents, out _))
+
                                 {
                                     throw new IOException(
                                         "Local configuration journal could not be written."
                                     );
+
                                 }
+
                                 WriteTemporaryContents(TemporaryPath, IntendedContents);
+
                                 try
+
                                 {
-                                    File.Move(TemporaryPath, ConfigPath, overwrite: false);
+                                    File.Move(TemporaryPath, ConfigurationPath, overwrite: false);
                                 }
                                 catch (Exception Ex)
                                     when (Ex is IOException
                                         or UnauthorizedAccessException)
+
                                 {
                                     try
+
                                     {
                                         File.Delete(TemporaryPath);
                                     }
                                     catch (Exception) { }
+
                                     if (Attempt >= 5)
+
                                     {
                                         return new SettingsUpdateResult(
                                             SettingsUpdateStatus.SaveFailed,
@@ -1059,13 +1340,19 @@ namespace OpenGate.Server.Configuration
                                             Ex.Message,
                                             AttemptBackupPath
                                         );
+
                                     }
+
                                     Thread.Sleep(50);
+
                                     continue;
+
                                 }
-                                string VerifiedMissingContents = ReadConfigContents(
-                                    ConfigPath
+
+                                string VerifiedMissingContents = ReadConfigurationContents(
+                                    ConfigurationPath
                                 );
+
                                 if (
                                     string.Equals(
                                         VerifiedMissingContents,
@@ -1073,27 +1360,36 @@ namespace OpenGate.Server.Configuration
                                         StringComparison.Ordinal
                                     )
                                 )
+
                                 {
                                     try
+
                                     {
-                                        File.Delete(GetJournalPath(ConfigPath));
+                                        File.Delete(GetJournalPath(ConfigurationPath));
                                     }
                                     catch (Exception) { }
+
                                     return new SettingsUpdateResult(
                                         SettingsUpdateStatus.Updated,
                                         RestrictiveSettings,
                                         null,
                                         AttemptBackupPath
                                     );
+
                                 }
+
                                 continue;
+
                             }
-                            using ConfigGuardHandle? Guard = TryAcquireConfigGuard(
-                                ConfigPath
+
+                            using ConfigurationGuardHandle? Guard = TryAcquireConfigurationGuard(
+                                ConfigurationPath
                             );
                             if (Guard == null)
+
                             {
                                 if (Attempt >= 5)
+
                                 {
                                     return new SettingsUpdateResult(
                                         SettingsUpdateStatus.SaveFailed,
@@ -1101,27 +1397,37 @@ namespace OpenGate.Server.Configuration
                                         "Local configuration is busy.",
                                         AttemptBackupPath
                                     );
+
                                 }
+
                                 Thread.Sleep(50);
+
                                 continue;
+
                             }
+
                             byte[] SnapshotBytes = Guard.ReadSnapshotBytes();
                             string SnapshotContents = Encoding.UTF8.GetString(
                                 SnapshotBytes
                             );
+
                             try
+
                             {
                                 ServerSettings RepairedSettings = ParseSettings(
                                     SnapshotContents,
                                     out _
                                 );
-                                ResolvePendingJournalForReset(ConfigPath);
+
+                                ResolvePendingJournalForReset(ConfigurationPath);
+
                                 return new SettingsUpdateResult(
                                     SettingsUpdateStatus.AlreadyValid,
                                     RepairedSettings,
                                     null,
                                     AttemptBackupPath
                                 );
+
                             }
                             catch (Exception Ex)
                                 when (Ex is IOException
@@ -1129,16 +1435,12 @@ namespace OpenGate.Server.Configuration
                                     or JsonException
                                     or ArgumentException
                                     or NotSupportedException)
-                            {
-                                // Still invalid under the guard; proceed
-                                // with the explicit reset below.
-                            }
-                            // The backup is taken per attempt from the
-                            // exact guarded snapshot bytes being replaced,
-                            // so a retry after an external change backs up
-                            // the contents that attempt actually overwrites.
 
-                            AttemptBackupPath = CreateBackupPath(ConfigPath);
+                            {
+                            }
+
+                            AttemptBackupPath = CreateBackupPath(ConfigurationPath);
+
                             using (
                                 FileStream BackupStream = new(
                                     AttemptBackupPath,
@@ -1147,6 +1449,7 @@ namespace OpenGate.Server.Configuration
                                     FileShare.None
                                 )
                             )
+
                             {
                                 BackupStream.Write(
                                     SnapshotBytes,
@@ -1155,52 +1458,60 @@ namespace OpenGate.Server.Configuration
                                 );
                                 BackupStream.Flush(flushToDisk: true);
                             }
+
                             byte[] BackupVerifiedBytes = File.ReadAllBytes(
                                 AttemptBackupPath
                             );
+
                             if (!BackupVerifiedBytes.SequenceEqual(SnapshotBytes))
+
                             {
                                 try
+
                                 {
                                     File.Delete(AttemptBackupPath);
                                 }
                                 catch (Exception) { }
+
                                 throw new IOException(
                                     "Local configuration backup verification failed."
                                 );
+
                             }
-                            ResolvePendingJournalForReset(ConfigPath);
-                            if (
-                                !TryWriteContentsGuarded(
+
+                            ResolvePendingJournalForReset(ConfigurationPath);
+
+                            return !TryWriteContentsGuarded(
                                     Guard,
-                                    ConfigPath,
+                                    ConfigurationPath,
                                     IntendedContents,
                                     out string JournalError,
                                     out _
                                 )
-                            )
-                            {
-                                throw new IOException(JournalError);
-                            }
-                            return new SettingsUpdateResult(
+                                ? throw new IOException(JournalError)
+                                : new SettingsUpdateResult(
                                 SettingsUpdateStatus.Updated,
                                 RestrictiveSettings,
                                 null,
                                 AttemptBackupPath
                             );
+
                         }
                         catch (Exception Ex)
                             when (Ex is IOException
                                 or UnauthorizedAccessException
                                 or ArgumentException
                                 or NotSupportedException)
+
                         {
                             try
+
                             {
                                 File.Delete(TemporaryPath);
                             }
                             catch (Exception) { }
                             if (Attempt >= 5)
+
                             {
                                 return new SettingsUpdateResult(
                                     SettingsUpdateStatus.SaveFailed,
@@ -1208,61 +1519,63 @@ namespace OpenGate.Server.Configuration
                                     Ex.Message,
                                     AttemptBackupPath
                                 );
+
                             }
+
                             Thread.Sleep(50);
                         }
+
                     }
+
                     return new SettingsUpdateResult(
                         SettingsUpdateStatus.SaveFailed,
                         null,
                         "Local configuration changed repeatedly during reset."
                     );
+
                 }
                 finally
+
                 {
                     ExitSettingsMutex();
                 }
+
             }
+
         }
 
-        private static string CreateBackupPath(string ConfigPath)
+        private static string CreateBackupPath(string ConfigurationPath)
+
         {
             string Timestamp = DateTime.UtcNow.ToString(
                 "yyyyMMddHHmmssfff",
-                CultureInfo.InvariantCulture
+                System.Globalization.CultureInfo.InvariantCulture
             );
-            string BackupPath = ConfigPath + ".corrupt-" + Timestamp;
-            if (!File.Exists(BackupPath))
-            {
-                return BackupPath;
-            }
-            return BackupPath + "-" + Guid.NewGuid().ToString("N");
+            string BackupPath = ConfigurationPath + ".corrupt-" + Timestamp;
+
+            return !File.Exists(BackupPath) ? BackupPath : BackupPath + "-" + Guid.NewGuid().ToString("N");
+
         }
 
         private static void WriteTemporaryContents(string TemporaryPath, string Contents)
+
         {
-            using (
-                FileStream TemporaryStream = new(
+            using FileStream TemporaryStream = new(
                     TemporaryPath,
                     FileMode.CreateNew,
                     FileAccess.Write,
                     FileShare.None
-                )
-            )
-            {
-                using StreamWriter Writer = new(TemporaryStream);
-                Writer.Write(Contents);
-                Writer.Flush();
-                // StreamWriter.Flush only reaches the OS; force the
-                // file data durable before the temp file is moved into
-                // place, so a crash cannot leave an empty/partial
-                // Configuration.json behind a surviving directory entry.
+                );
+            using StreamWriter Writer = new(TemporaryStream);
 
-                TemporaryStream.Flush(flushToDisk: true);
-            }
+            Writer.Write(Contents);
+            Writer.Flush();
+
+            TemporaryStream.Flush(flushToDisk: true);
         }
 
         private enum JournalRecoveryStatus
+
         {
             NoPendingJournal,
             Recovered,
@@ -1271,6 +1584,7 @@ namespace OpenGate.Server.Configuration
         }
 
         private enum JournalReadStatus
+
         {
             Valid,
             Invalid,
@@ -1278,103 +1592,144 @@ namespace OpenGate.Server.Configuration
             Unreadable,
         }
 
-        private static string GetJournalPath(string ConfigPath)
+        private static string GetJournalPath(string ConfigurationPath)
+
         {
-            return ConfigPath + ".journal";
+            return ConfigurationPath + ".journal";
+
         }
 
-        private static bool IsConfigDirectoryTrusted(string ConfigPath)
+        private static bool IsConfigurationDirectoryTrusted(string ConfigurationPath)
+
         {
             try
+
             {
-                string? DirectoryPath = Path.GetDirectoryName(ConfigPath);
+                string? DirectoryPath = Path.GetDirectoryName(ConfigurationPath);
+
                 if (string.IsNullOrEmpty(DirectoryPath) || !Directory.Exists(DirectoryPath))
+
                 {
                     return false;
+
                 }
+
                 FileAttributes Attributes = File.GetAttributes(DirectoryPath);
+
                 return (Attributes & FileAttributes.ReparsePoint) == 0;
+
             }
             catch (Exception Ex)
                 when (Ex is IOException
                     or UnauthorizedAccessException
                     or ArgumentException
                     or NotSupportedException)
+
             {
                 return false;
+
             }
+
         }
 
-        private static bool IsOrphanedTemporaryConfigFile(string FilePath)
+        private static bool IsOrphanedTemporaryConfigurationFile(string FilePath)
+
         {
             string FileName = Path.GetFileName(FilePath);
-            const string Prefix = ConfigFileName + ".";
+
+            const string Prefix = ConfigurationFileName + ".";
+
             if (!FileName.StartsWith(Prefix, StringComparison.Ordinal))
+
             {
                 return false;
+
             }
+
             string Remainder = FileName[Prefix.Length..];
             string? Middle = null;
+
             if (Remainder.EndsWith(".tmp", StringComparison.Ordinal))
+
             {
                 Middle = Remainder[..^4];
+
             }
             else if (Remainder.EndsWith(".bak", StringComparison.Ordinal))
+
             {
                 Middle = Remainder[..^4];
+
             }
+
             return Middle != null && Guid.TryParseExact(Middle, "N", out _);
+
         }
 
-        private static bool HasOrphanedTemporaryFiles(string ConfigPath)
+        private static bool HasOrphanedTemporaryFiles(string ConfigurationPath)
+
         {
             try
+
             {
-                string? DirectoryPath = Path.GetDirectoryName(ConfigPath);
-                if (string.IsNullOrEmpty(DirectoryPath) || !Directory.Exists(DirectoryPath))
-                {
-                    return false;
-                }
-                return Directory
-                    .EnumerateFiles(DirectoryPath, ConfigFileName + ".*")
-                    .Any(IsOrphanedTemporaryConfigFile);
+                string? DirectoryPath = Path.GetDirectoryName(ConfigurationPath);
+
+                return !string.IsNullOrEmpty(DirectoryPath) && Directory.Exists(DirectoryPath) && Directory
+                    .EnumerateFiles(DirectoryPath, ConfigurationFileName + ".*")
+                    .Any(IsOrphanedTemporaryConfigurationFile);
+
             }
             catch (Exception Ex)
                 when (Ex is IOException
                     or UnauthorizedAccessException
                     or ArgumentException
                     or NotSupportedException)
+
             {
                 return false;
+
             }
+
         }
 
-        private static void CleanupOrphanedTemporaryFiles(string ConfigPath)
+        private static void CleanupOrphanedTemporaryFiles(string ConfigurationPath)
+
         {
             try
+
             {
-                string? DirectoryPath = Path.GetDirectoryName(ConfigPath);
+                string? DirectoryPath = Path.GetDirectoryName(ConfigurationPath);
+
                 if (string.IsNullOrEmpty(DirectoryPath) || !Directory.Exists(DirectoryPath))
+
                 {
                     return;
+
                 }
+
                 foreach (
                     string Candidate in Directory.EnumerateFiles(
                         DirectoryPath,
-                        ConfigFileName + ".*"
+                        ConfigurationFileName + ".*"
                     )
                 )
+
                 {
-                    if (!IsOrphanedTemporaryConfigFile(Candidate))
+                    if (!IsOrphanedTemporaryConfigurationFile(Candidate))
+
                     {
                         continue;
+
                     }
+
                     try
+
                     {
                         File.Delete(Candidate);
                     }
                     catch (Exception) { }
                 }
+
             }
             catch (Exception Ex)
                 when (Ex is IOException
@@ -1384,32 +1739,35 @@ namespace OpenGate.Server.Configuration
             { }
         }
 
-        private static string GetJournalKeyPath(string ConfigPath)
-        {
-            return ConfigPath + ".journalkey";
-        }
+        private static string GetJournalKeyPath(string ConfigurationPath)
 
-        // DPAPI (CurrentUser) byte[] helpers mirroring the owner-secret
-        // protection in Authentication/Service.cs, which keeps its own
-        // private P/Invokes. System.Security.Cryptography.ProtectedData
-        // is not referenced by this project.
+        {
+            return ConfigurationPath + ".journalkey";
+
+        }
 
         private const uint CryptProtectUiForbidden = 0x00000001;
 
         [StructLayout(LayoutKind.Sequential)]
         private struct DataBlob
+
         {
             public uint CbData;
             public nint PbData;
         }
 
         private static byte[]? DPAPIProtect(byte[] PlainBytes)
+
         {
-            nint PlainPtr = Marshal.AllocHGlobal(PlainBytes.Length);
+            nint PlainPointer = Marshal.AllocHGlobal(PlainBytes.Length);
+
             try
+
             {
-                Marshal.Copy(PlainBytes, 0, PlainPtr, PlainBytes.Length);
-                DataBlob Input = new() { CbData = (uint)PlainBytes.Length, PbData = PlainPtr };
+                Marshal.Copy(PlainBytes, 0, PlainPointer, PlainBytes.Length);
+
+                DataBlob Input = new() { CbData = (uint)PlainBytes.Length, PbData = PlainPointer };
+
                 if (
                     !CryptProtectData(
                         ref Input,
@@ -1421,38 +1779,57 @@ namespace OpenGate.Server.Configuration
                         out DataBlob Output
                     )
                 )
+
                 {
                     return null;
+
                 }
+
                 try
+
                 {
                     byte[] Buffer = new byte[Output.CbData];
+
                     Marshal.Copy(Output.PbData, Buffer, 0, Buffer.Length);
+
                     return Buffer;
+
                 }
                 finally
+
                 {
                     _ = LocalFree(Output.PbData);
+
                 }
+
             }
             catch (Exception)
+
             {
                 return null;
+
             }
             finally
+
             {
-                Marshal.FreeHGlobal(PlainPtr);
+                Marshal.FreeHGlobal(PlainPointer);
             }
+
         }
 
         private static byte[]? DPAPIUnprotect(byte[] ProtectedBytes)
+
         {
-            nint ProtectedPtr = Marshal.AllocHGlobal(ProtectedBytes.Length);
+            nint ProtectedPointer = Marshal.AllocHGlobal(ProtectedBytes.Length);
+
             try
+
             {
-                Marshal.Copy(ProtectedBytes, 0, ProtectedPtr, ProtectedBytes.Length);
+                Marshal.Copy(ProtectedBytes, 0, ProtectedPointer, ProtectedBytes.Length);
+
                 DataBlob Input =
-                    new() { CbData = (uint)ProtectedBytes.Length, PbData = ProtectedPtr };
+                    new() { CbData = (uint)ProtectedBytes.Length, PbData = ProtectedPointer };
+
                 if (
                     !CryptUnprotectData(
                         ref Input,
@@ -1464,28 +1841,42 @@ namespace OpenGate.Server.Configuration
                         out DataBlob Output
                     )
                 )
+
                 {
                     return null;
+
                 }
+
                 try
+
                 {
                     byte[] Buffer = new byte[Output.CbData];
+
                     Marshal.Copy(Output.PbData, Buffer, 0, Buffer.Length);
+
                     return Buffer;
+
                 }
                 finally
+
                 {
                     _ = LocalFree(Output.PbData);
+
                 }
+
             }
             catch (Exception)
+
             {
                 return null;
+
             }
             finally
+
             {
-                Marshal.FreeHGlobal(ProtectedPtr);
+                Marshal.FreeHGlobal(ProtectedPointer);
             }
+
         }
 
         [LibraryImport("crypt32.dll", SetLastError = true)]
@@ -1515,145 +1906,305 @@ namespace OpenGate.Server.Configuration
         [LibraryImport("kernel32.dll")]
         private static partial nint LocalFree(nint HMem);
 
-        // Loads the DPAPI-protected journal HMAC key (CurrentUser):
-        // journal integrity is keyed, not a bare SHA-256 anyone who can
-        // create files in this directory could forge. Returns null when
-        // the key is missing, unreadable, or not decryptable by this
-        // user — callers then refuse the journal (fail closed).
+        private static byte[]? LoadJournalKey(string ConfigurationPath)
 
-        private static byte[]? LoadJournalKey(string ConfigPath)
         {
             try
+
             {
-                string KeyPath = GetJournalKeyPath(ConfigPath);
+                string KeyPath = GetJournalKeyPath(ConfigurationPath);
+
                 if (!File.Exists(KeyPath))
+
                 {
                     return null;
+
                 }
+
                 byte[]? Key = DPAPIUnprotect(File.ReadAllBytes(KeyPath));
+
                 return Key != null && Key.Length == 32 ? Key : null;
+
             }
             catch (Exception)
+
             {
                 return null;
+
             }
+
         }
 
-        private static byte[]? GetOrCreateJournalKey(string ConfigPath)
+        private static byte[]? GetOrCreateJournalKey(string ConfigurationPath)
+
         {
-            byte[]? Existing = LoadJournalKey(ConfigPath);
+            byte[]? Existing = LoadJournalKey(ConfigurationPath);
+
             if (Existing != null)
+
             {
                 return Existing;
+
             }
+
             try
+
             {
-                string KeyPath = GetJournalKeyPath(ConfigPath);
+                string KeyPath = GetJournalKeyPath(ConfigurationPath);
                 byte[] NewKey = RandomNumberGenerator.GetBytes(32);
                 byte[]? ProtectedNew = DPAPIProtect(NewKey);
+
                 if (ProtectedNew == null)
+
                 {
                     return null;
+
                 }
-                string TempPath = KeyPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+
+                string TemporaryPath = KeyPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+
                 try
+
                 {
                     using FileStream Stream = new(
-                        TempPath,
+                        TemporaryPath,
                         FileMode.CreateNew,
                         FileAccess.Write,
                         FileShare.None
                     );
+
                     Stream.Write(ProtectedNew, 0, ProtectedNew.Length);
                     Stream.Flush(flushToDisk: true);
                 }
                 catch (Exception)
+
                 {
                     try
+
                     {
-                        File.Delete(TempPath);
+                        File.Delete(TemporaryPath);
                     }
                     catch (Exception) { }
+
                     throw;
+
                 }
+
                 try
+
                 {
-                    File.Move(TempPath, KeyPath, overwrite: false);
+                    File.Move(TemporaryPath, KeyPath, overwrite: false);
                 }
                 catch (IOException)
+
                 {
-                    // Lost a creation race: another process installed
-                    // its key first; clean up and load theirs below.
+                    try
+
+                    {
+                        File.Delete(TemporaryPath);
+                    }
+                    catch (Exception) { }
+                }
+
+                FlushConfigurationDirectoryDurable(ConfigurationPath);
+
+                return LoadJournalKey(ConfigurationPath);
+
+            }
+            catch (Exception)
+
+            {
+                return null;
+
+            }
+
+        }
+
+        internal static byte[]? ProtectBytes(byte[] PlainBytes)
+
+        {
+            return DPAPIProtect(PlainBytes);
+        }
+
+        internal static byte[]? UnprotectBytes(byte[] ProtectedBytes)
+
+        {
+            return DPAPIUnprotect(ProtectedBytes);
+        }
+
+        private static string GetTokenKeyPath(string DirectoryPath)
+
+        {
+            return Path.Combine(DirectoryPath, "TokenKey.dpapi");
+        }
+
+        private static byte[]? CachedTokenKey;
+
+        private static readonly object TokenKeyLock = new();
+
+        internal static byte[]? GetOrCreateTokenKey()
+
+        {
+            lock (TokenKeyLock)
+            {
+                if (CachedTokenKey != null)
+                {
+                    return CachedTokenKey;
+                }
+
+                try
+                {
+                    string DirectoryPath = GetConfigurationDirectory();
+                    string KeyPath = GetTokenKeyPath(DirectoryPath);
+
+                    if (File.Exists(KeyPath))
+                    {
+                        byte[]? Existing = DPAPIUnprotect(File.ReadAllBytes(KeyPath));
+
+                        if (Existing != null && Existing.Length == 32)
+                        {
+                            CachedTokenKey = Existing;
+                        }
+
+                        return CachedTokenKey;
+                    }
+
+                    _ = Directory.CreateDirectory(DirectoryPath);
+                    byte[] NewKey = RandomNumberGenerator.GetBytes(32);
+                    byte[]? ProtectedNew = DPAPIProtect(NewKey);
+
+                    if (ProtectedNew == null)
+                    {
+                        return null;
+                    }
+
+                    string TemporaryPath = KeyPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
 
                     try
                     {
-                        File.Delete(TempPath);
+                        using FileStream Stream = new(
+                            TemporaryPath,
+                            FileMode.CreateNew,
+                            FileAccess.Write,
+                            FileShare.None
+                        );
+
+                        Stream.Write(ProtectedNew, 0, ProtectedNew.Length);
+                        Stream.Flush(flushToDisk: true);
                     }
-                    catch (Exception) { }
+                    catch (Exception)
+                    {
+                        try
+                        {
+                            File.Delete(TemporaryPath);
+                        }
+                        catch (Exception) { }
+
+                        throw;
+                    }
+
+                    try
+                    {
+                        File.Move(TemporaryPath, KeyPath, overwrite: false);
+                    }
+                    catch (IOException)
+                    {
+                        try
+                        {
+                            File.Delete(TemporaryPath);
+                        }
+                        catch (Exception) { }
+                    }
+
+                    FlushConfigurationDirectoryDurable(
+                        Path.Combine(DirectoryPath, "Configuration.json")
+                    );
+                    byte[]? Loaded = File.Exists(KeyPath)
+                        ? DPAPIUnprotect(File.ReadAllBytes(KeyPath))
+                        : null;
+
+                    if (Loaded != null && Loaded.Length == 32)
+                    {
+                        CachedTokenKey = Loaded;
+                    }
+
+                    return CachedTokenKey;
                 }
-                FlushConfigDirectoryDurable(ConfigPath);
-                return LoadJournalKey(ConfigPath);
-            }
-            catch (Exception)
-            {
-                return null;
+                catch (Exception)
+                {
+                    return null;
+                }
             }
         }
 
         private static bool TryWriteJournal(
-            string ConfigPath,
+            string ConfigurationPath,
             string IntendedContents,
             out string TransactionID
         )
+
         {
             TransactionID = Guid.NewGuid().ToString("N");
-            if (!IsConfigDirectoryTrusted(ConfigPath))
+
+            if (!IsConfigurationDirectoryTrusted(ConfigurationPath))
+
             {
                 return false;
+
             }
-            string JournalPath = GetJournalPath(ConfigPath);
+
+            string JournalPath = GetJournalPath(ConfigurationPath);
             byte[] Payload = new UTF8Encoding(false).GetBytes(IntendedContents);
-            byte[]? JournalKey = GetOrCreateJournalKey(ConfigPath);
+            byte[]? JournalKey = GetOrCreateJournalKey(ConfigurationPath);
+
             if (JournalKey == null)
+
             {
                 return false;
+
             }
+
             string JournalMac;
+
             using (HMACSHA256 Hmac = new(JournalKey))
+
             {
                 JournalMac = Convert.ToHexStringLower(Hmac.ComputeHash(Payload));
+
             }
+
             string Header =
                 "OPEN-GATE-JOURNAL-v1\nHMACSHA256:"
                 + JournalMac
                 + "\nLENGTH:"
-                + Payload.Length.ToString(CultureInfo.InvariantCulture)
+                + Payload.Length.ToString(System.Globalization.CultureInfo.InvariantCulture)
                 + "\nTXN:"
                 + TransactionID
                 + "\n";
             byte[] HeaderBytes = Encoding.ASCII.GetBytes(Header);
-            try
-            {
-                // CreateNew never truncates or follows an existing journal:
-                // a pending recovery record must be resolved (by recovery
-                // or by the explicit reset evidence path), never silently
-                // replaced by a new transaction.
 
+            try
+
+            {
                 using FileStream JournalStream = new(
                     JournalPath,
                     FileMode.CreateNew,
                     FileAccess.Write,
                     FileShare.None
                 );
+
                 JournalStream.Write(HeaderBytes, 0, HeaderBytes.Length);
                 JournalStream.Write(Payload, 0, Payload.Length);
                 JournalStream.Flush(flushToDisk: true);
             }
             catch (Exception Ex)
                 when (Ex is IOException or UnauthorizedAccessException)
+
             {
                 return false;
+
             }
+
             bool Verified =
                 TryReadValidJournal(
                     JournalPath,
@@ -1666,11 +2217,15 @@ namespace OpenGate.Server.Configuration
                     StringComparison.Ordinal
                 )
                 && VerifiedPayload.SequenceEqual(Payload);
+
             if (Verified)
+
             {
-                FlushConfigDirectoryDurable(ConfigPath);
+                FlushConfigurationDirectoryDurable(ConfigurationPath);
             }
+
             return Verified;
+
         }
 
         private static JournalReadStatus TryReadValidJournal(
@@ -1678,13 +2233,10 @@ namespace OpenGate.Server.Configuration
             out byte[] PayloadBytes,
             out string TransactionID
         )
+
         {
             PayloadBytes = [];
             TransactionID = string.Empty;
-            // Open with FILE_FLAG_OPEN_REPARSE_POINT so a planted symlink
-            // or junction at the journal path is observed as itself (and
-            // rejected below) instead of being silently followed to its
-            // target. Regular files are unaffected by the flag.
 
             nint Handle = CreateFileW(
                 JournalPath,
@@ -1695,18 +2247,24 @@ namespace OpenGate.Server.Configuration
                 0x00200000,
                 nint.Zero
             );
-            if (Handle == 0 || Handle == -1)
+
+            if (Handle is 0 or -1)
+
             {
                 int Error = Marshal.GetLastWin32Error();
+
                 return Error is 2 or 3
                     ? JournalReadStatus.Missing
                     : JournalReadStatus.Unreadable;
+
             }
+
             using FileStream JournalStream = new(
                 new Microsoft.Win32.SafeHandles.SafeFileHandle(Handle, ownsHandle: true),
                 FileAccess.Read
             );
             using (JournalStream)
+
             {
                 if (
                     !PolicyGuard.TryGetFileLinkInfo(
@@ -1715,126 +2273,188 @@ namespace OpenGate.Server.Configuration
                         out int LinkCount
                     )
                 )
+
                 {
                     return JournalReadStatus.Unreadable;
+
                 }
-                // A journal is trusted only as a plain single-link file:
-                // a reparse point or hard-link alias means the bytes at
-                // this pathname are not necessarily our recovery record.
 
                 if ((Attributes & 0x00000400) != 0 || LinkCount != 1)
+
                 {
                     return JournalReadStatus.Invalid;
+
                 }
+
                 byte[] Raw;
+
                 try
+
                 {
-                    JournalStream.Seek(0, SeekOrigin.Begin);
+                    _ = JournalStream.Seek(0, SeekOrigin.Begin);
+
                     using MemoryStream Copy = new();
+
                     JournalStream.CopyTo(Copy);
+
                     Raw = Copy.ToArray();
+
                 }
                 catch (Exception Ex)
                     when (Ex is IOException
                         or UnauthorizedAccessException
                         or ArgumentException
                         or NotSupportedException)
+
                 {
                     return JournalReadStatus.Unreadable;
+
                 }
+
                 List<int> NewlinePositions = [];
+
                 for (
                     int Index = 0;
                     Index < Raw.Length && NewlinePositions.Count < 4;
                     Index++
                 )
+
                 {
                     if (Raw[Index] == (byte)'\n')
+
                     {
                         NewlinePositions.Add(Index);
                     }
+
                 }
+
                 if (NewlinePositions.Count < 3)
+
                 {
                     return JournalReadStatus.Invalid;
+
                 }
+
                 int HeaderEnd = NewlinePositions[2];
                 string[] HeaderLines = Encoding.ASCII.GetString(Raw, 0, HeaderEnd).Split('\n');
+
                 if (HeaderLines.Length != 3 || HeaderLines[0] != "OPEN-GATE-JOURNAL-v1")
+
                 {
                     return JournalReadStatus.Invalid;
+
                 }
+
                 if (!HeaderLines[1].StartsWith("HMACSHA256:", StringComparison.Ordinal))
+
                 {
                     return JournalReadStatus.Invalid;
+
                 }
+
                 string ExpectedMac = HeaderLines[1]["HMACSHA256:".Length..].Trim();
+
                 if (!HeaderLines[2].StartsWith("LENGTH:", StringComparison.Ordinal))
+
                 {
                     return JournalReadStatus.Invalid;
+
                 }
+
                 if (
                     !int.TryParse(
                         HeaderLines[2]["LENGTH:".Length..],
-                        NumberStyles.None,
-                        CultureInfo.InvariantCulture,
+                        System.Globalization.NumberStyles.None,
+                        System.Globalization.CultureInfo.InvariantCulture,
                         out int PayloadLength
                     )
                 )
+
                 {
                     return JournalReadStatus.Invalid;
+
                 }
+
                 if (NewlinePositions.Count >= 4)
+
                 {
                     string FourthLine = Encoding.ASCII.GetString(
                         Raw,
                         NewlinePositions[2] + 1,
                         NewlinePositions[3] - NewlinePositions[2] - 1
                     );
+
                     if (!FourthLine.StartsWith("TXN:", StringComparison.Ordinal))
+
                     {
                         return JournalReadStatus.Invalid;
+
                     }
+
                     TransactionID = FourthLine["TXN:".Length..].Trim();
                     HeaderEnd = NewlinePositions[3];
+
                 }
+
                 if (PayloadLength < 0 || HeaderEnd + 1 + PayloadLength != Raw.Length)
+
                 {
                     return JournalReadStatus.Invalid;
+
                 }
+
                 PayloadBytes = Raw[(HeaderEnd + 1)..];
-                string ConfigPathFromJournal = JournalPath[..^".journal".Length];
-                byte[]? JournalKey = LoadJournalKey(ConfigPathFromJournal);
+
+                string ConfigurationPathFromJournal = JournalPath[..^".journal".Length];
+                byte[]? JournalKey = LoadJournalKey(ConfigurationPathFromJournal);
+
                 if (JournalKey == null)
+
                 {
                     return JournalReadStatus.Invalid;
+
                 }
+
                 byte[] ExpectedMacBytes;
+
                 try
+
                 {
                     ExpectedMacBytes = Convert.FromHexString(ExpectedMac);
+
                 }
                 catch (Exception)
+
                 {
                     return JournalReadStatus.Invalid;
+
                 }
+
                 byte[] ActualMacBytes;
+
                 using (HMACSHA256 Hmac = new(JournalKey))
+
                 {
                     ActualMacBytes = Hmac.ComputeHash(PayloadBytes);
+
                 }
+
                 return CryptographicOperations.FixedTimeEquals(
                     ActualMacBytes,
                     ExpectedMacBytes
                 )
                     ? JournalReadStatus.Valid
                     : JournalReadStatus.Invalid;
+
             }
+
         }
 
-        private static string PreserveJournalEvidence(string JournalPath, string ConfigPath)
+        private static string PreserveJournalEvidence(string JournalPath, string ConfigurationPath)
+
         {
             byte[] JournalBytes;
+
             using (
                 FileStream JournalStream = new(
                     JournalPath,
@@ -1843,20 +2463,29 @@ namespace OpenGate.Server.Configuration
                     FileShare.ReadWrite | FileShare.Delete
                 )
             )
+
             {
                 using MemoryStream Copy = new();
+
                 JournalStream.CopyTo(Copy);
+
                 JournalBytes = Copy.ToArray();
+
             }
+
             string Timestamp = DateTime.UtcNow.ToString(
                 "yyyyMMddHHmmssfff",
-                CultureInfo.InvariantCulture
+                System.Globalization.CultureInfo.InvariantCulture
             );
-            string EvidencePath = ConfigPath + ".journal-corrupt-" + Timestamp;
+            string EvidencePath = ConfigurationPath + ".journal-corrupt-" + Timestamp;
+
             if (File.Exists(EvidencePath))
+
             {
                 EvidencePath += "-" + Guid.NewGuid().ToString("N");
+
             }
+
             using (
                 FileStream EvidenceStream = new(
                     EvidencePath,
@@ -1865,26 +2494,34 @@ namespace OpenGate.Server.Configuration
                     FileShare.None
                 )
             )
+
             {
                 EvidenceStream.Write(JournalBytes, 0, JournalBytes.Length);
                 EvidenceStream.Flush(flushToDisk: true);
             }
+
             byte[] VerifiedBytes = File.ReadAllBytes(EvidencePath);
-            if (!VerifiedBytes.SequenceEqual(JournalBytes))
-            {
-                throw new IOException("Journal evidence preservation verification failed.");
-            }
-            return EvidencePath;
+
+            return !VerifiedBytes.SequenceEqual(JournalBytes)
+                ? throw new IOException("Journal evidence preservation verification failed.")
+                : EvidencePath;
+
         }
 
-        private static void ResolvePendingJournalForReset(string ConfigPath)
+        private static void ResolvePendingJournalForReset(string ConfigurationPath)
+
         {
-            string JournalPath = GetJournalPath(ConfigPath);
+            string JournalPath = GetJournalPath(ConfigurationPath);
+
             if (!File.Exists(JournalPath))
+
             {
                 return;
+
             }
-            _ = PreserveJournalEvidence(JournalPath, ConfigPath);
+
+            _ = PreserveJournalEvidence(JournalPath, ConfigurationPath);
+
             File.Delete(JournalPath);
         }
 
@@ -1892,121 +2529,162 @@ namespace OpenGate.Server.Configuration
             out string? ErrorMessage,
             out string? RecoveredTransactionID
         )
+
         {
             ErrorMessage = null;
             RecoveredTransactionID = null;
-            string ConfigPath;
+
+            string ConfigurationPath;
+
             try
+
             {
-                ConfigPath = GetConfigPath();
+                ConfigurationPath = GetConfigurationPath();
+
             }
             catch (Exception Ex)
+
             {
                 ErrorMessage = Ex.Message;
+
                 return JournalRecoveryStatus.Blocked;
+
             }
-            string JournalPath = GetJournalPath(ConfigPath);
+
+            string JournalPath = GetJournalPath(ConfigurationPath);
             JournalReadStatus ProbeStatus = TryReadValidJournal(JournalPath, out _, out _);
-            if (ProbeStatus == JournalReadStatus.Missing && !HasOrphanedTemporaryFiles(ConfigPath))
+
+            if (ProbeStatus == JournalReadStatus.Missing && !HasOrphanedTemporaryFiles(ConfigurationPath))
+
             {
                 return JournalRecoveryStatus.NoPendingJournal;
+
             }
+
             lock (SettingsSyncLock)
+
             {
                 if (!TryEnterSettingsMutex())
+
                 {
                     if (ProbeStatus == JournalReadStatus.Missing)
+
                     {
                         return JournalRecoveryStatus.NoPendingJournal;
+
                     }
+
                     ErrorMessage = "Local configuration recovery is busy.";
+
                     return JournalRecoveryStatus.Blocked;
+
                 }
+
                 try
+
                 {
-                    CleanupOrphanedTemporaryFiles(ConfigPath);
+                    CleanupOrphanedTemporaryFiles(ConfigurationPath);
+
                     JournalReadStatus ReadStatus = TryReadValidJournal(
                         JournalPath,
                         out byte[] PayloadBytes,
                         out string JournalTransactionID
                     );
+
                     if (ReadStatus == JournalReadStatus.Missing)
+
                     {
                         return JournalRecoveryStatus.NoPendingJournal;
+
                     }
+
                     if (ReadStatus == JournalReadStatus.Unreadable)
+
                     {
                         ErrorMessage =
                             "Local configuration recovery journal could not be read.";
-                        return JournalRecoveryStatus.Blocked;
-                    }
-                    if (ReadStatus == JournalReadStatus.Invalid)
-                    {
-                        // Preserve the journal as evidence and fail closed:
-                        // an invalid journal cannot establish whether the
-                        // destination was modified, so the destination is
-                        // never trusted on this path. Only the explicit
-                        // reset flow resolves a corrupt journal (after
-                        // preserving it as evidence).
 
+                        return JournalRecoveryStatus.Blocked;
+
+                    }
+
+                    if (ReadStatus == JournalReadStatus.Invalid)
+
+                    {
                         ErrorMessage =
                             "Local configuration recovery journal is invalid.";
+
                         return JournalRecoveryStatus.Corrupt;
+
                     }
-                    if (!IsConfigDirectoryTrusted(ConfigPath))
+
+                    if (!IsConfigurationDirectoryTrusted(ConfigurationPath))
+
                     {
                         ErrorMessage =
                             "Local configuration directory is not trusted.";
+
                         return JournalRecoveryStatus.Blocked;
+
                     }
+
                     string IntendedContents = Encoding.UTF8.GetString(PayloadBytes);
-                    // A journal whose payload is not parseable settings
-                    // is never installed (defense in depth behind the
-                    // HMAC check): treat it as corrupt evidence.
 
                     try
+
                     {
                         _ = ParseSettings(IntendedContents, out _);
+
                     }
                     catch (Exception Ex)
                         when (Ex
                             is JsonException
                                 or ArgumentException
                                 or InvalidOperationException)
+
                     {
                         ErrorMessage =
                             "Local configuration recovery journal payload is invalid.";
-                        return JournalRecoveryStatus.Corrupt;
-                    }
-                    // Stale-journal guard: when the destination was
-                    // legitimately written after this journal (e.g. a
-                    // successful save whose journal delete failed, then
-                    // a later edit), the newer config wins and the
-                    // journal is discarded instead of overwriting it.
 
-                    if (File.Exists(ConfigPath))
+                        return JournalRecoveryStatus.Corrupt;
+
+                    }
+
+                    if (File.Exists(ConfigurationPath))
+
                     {
                         try
+
                         {
                             DateTime JournalTime = File.GetLastWriteTimeUtc(JournalPath);
-                            DateTime ConfigTime = File.GetLastWriteTimeUtc(ConfigPath);
-                            if (ConfigTime > JournalTime)
+                            DateTime ConfigurationTime = File.GetLastWriteTimeUtc(ConfigurationPath);
+
+                            if (ConfigurationTime > JournalTime)
+
                             {
                                 try
+
                                 {
                                     File.Delete(JournalPath);
                                 }
                                 catch (Exception) { }
+
                                 return JournalRecoveryStatus.NoPendingJournal;
+
                             }
+
                         }
                         catch (Exception) { }
                     }
-                    if (!File.Exists(ConfigPath))
+
+                    if (!File.Exists(ConfigurationPath))
+
                     {
                         string TemporaryPath =
-                            ConfigPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                            ConfigurationPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+
                         try
+
                         {
                             using (
                                 FileStream TemporaryStream = new(
@@ -2016,6 +2694,7 @@ namespace OpenGate.Server.Configuration
                                     FileShare.None
                                 )
                             )
+
                             {
                                 TemporaryStream.Write(
                                     PayloadBytes,
@@ -2024,10 +2703,13 @@ namespace OpenGate.Server.Configuration
                                 );
                                 TemporaryStream.Flush(flushToDisk: true);
                             }
-                            File.Move(TemporaryPath, ConfigPath, overwrite: false);
-                            string VerifiedMissingContents = ReadConfigContents(
-                                ConfigPath
+
+                            File.Move(TemporaryPath, ConfigurationPath, overwrite: false);
+
+                            string VerifiedMissingContents = ReadConfigurationContents(
+                                ConfigurationPath
                             );
+
                             if (
                                 !string.Equals(
                                     VerifiedMissingContents,
@@ -2035,47 +2717,72 @@ namespace OpenGate.Server.Configuration
                                     StringComparison.Ordinal
                                 )
                             )
+
                             {
                                 ErrorMessage =
                                     "Local configuration recovery verification failed.";
+
                                 return JournalRecoveryStatus.Blocked;
+
                             }
+
                         }
                         catch (Exception Ex)
                             when (Ex is IOException or UnauthorizedAccessException)
+
                         {
                             try
+
                             {
                                 File.Delete(TemporaryPath);
                             }
                             catch (Exception) { }
+
                             ErrorMessage = Ex.Message;
+
                             return JournalRecoveryStatus.Blocked;
+
                         }
+
                         RecoveredTransactionID =
                             JournalTransactionID.Length > 0 ? JournalTransactionID : null;
+
                         try
+
                         {
                             File.Delete(JournalPath);
                         }
                         catch (Exception Ex)
                             when (Ex is IOException or UnauthorizedAccessException)
+
                         {
                             ErrorMessage = Ex.Message;
+
                             return JournalRecoveryStatus.Blocked;
+
                         }
-                        FlushConfigDirectoryDurable(ConfigPath);
+
+                        FlushConfigurationDirectoryDurable(ConfigurationPath);
+
                         return JournalRecoveryStatus.Recovered;
+
                     }
-                    using ConfigGuardHandle? Guard = TryAcquireConfigGuard(ConfigPath);
+
+                    using ConfigurationGuardHandle? Guard = TryAcquireConfigurationGuard(ConfigurationPath);
                     if (Guard == null)
+
                     {
                         ErrorMessage = "Local configuration is busy.";
+
                         return JournalRecoveryStatus.Blocked;
+
                     }
+
                     try
+
                     {
                         Guard.WriteContents(IntendedContents);
+
                         if (
                             !string.Equals(
                                 Guard.ReadSnapshot(),
@@ -2083,56 +2790,83 @@ namespace OpenGate.Server.Configuration
                                 StringComparison.Ordinal
                             )
                         )
+
                         {
                             ErrorMessage =
                                 "Local configuration recovery verification failed.";
+
                             return JournalRecoveryStatus.Blocked;
+
                         }
+
                     }
                     catch (Exception Ex)
                         when (Ex is IOException or UnauthorizedAccessException)
+
                     {
                         ErrorMessage = Ex.Message;
+
                         return JournalRecoveryStatus.Blocked;
+
                     }
+
                     RecoveredTransactionID =
                         JournalTransactionID.Length > 0 ? JournalTransactionID : null;
+
                     try
+
                     {
                         File.Delete(JournalPath);
                     }
                     catch (Exception Ex)
                         when (Ex is IOException or UnauthorizedAccessException)
+
                     {
                         ErrorMessage = Ex.Message;
+
                         return JournalRecoveryStatus.Blocked;
+
                     }
-                    FlushConfigDirectoryDurable(ConfigPath);
+
+                    FlushConfigurationDirectoryDurable(ConfigurationPath);
+
                     return JournalRecoveryStatus.Recovered;
+
                 }
                 finally
+
                 {
                     ExitSettingsMutex();
                 }
+
             }
+
         }
 
         private static bool TryWriteContentsGuarded(
-            ConfigGuardHandle Guard,
-            string ConfigPath,
+            ConfigurationGuardHandle Guard,
+            string ConfigurationPath,
             string IntendedContents,
             out string ErrorMessage,
             out string TransactionID
         )
+
         {
             ErrorMessage = string.Empty;
-            if (!TryWriteJournal(ConfigPath, IntendedContents, out TransactionID))
+
+            if (!TryWriteJournal(ConfigurationPath, IntendedContents, out TransactionID))
+
             {
                 ErrorMessage = "Local configuration journal could not be written.";
+
                 return false;
+
             }
+
             Guard.WriteContents(IntendedContents);
+
             string VerifiedContents = Guard.ReadSnapshot();
+
             if (
                 !string.Equals(
                     VerifiedContents,
@@ -2140,42 +2874,59 @@ namespace OpenGate.Server.Configuration
                     StringComparison.Ordinal
                 )
             )
+
             {
                 ErrorMessage = "Local configuration verification failed after save.";
+
                 return false;
+
             }
-            // Best-effort with retries: a transient lock should not
-            // strand the journal; recovery's stale-journal guard covers
-            // the residual case where deletion ultimately fails.
 
             for (int Attempt = 0; Attempt < 5; Attempt++)
+
             {
                 try
+
                 {
-                    File.Delete(GetJournalPath(ConfigPath));
+                    File.Delete(GetJournalPath(ConfigurationPath));
+
                     break;
+
                 }
                 catch (Exception)
+
                 {
                     if (Attempt < 4)
+
                     {
                         Thread.Sleep(100);
                     }
+
                 }
+
             }
-            FlushConfigDirectoryDurable(ConfigPath);
+
+            FlushConfigurationDirectoryDurable(ConfigurationPath);
+
             return true;
+
         }
 
-        private static void FlushConfigDirectoryDurable(string ConfigPath)
+        private static void FlushConfigurationDirectoryDurable(string ConfigurationPath)
+
         {
             try
+
             {
-                string? DirectoryPath = Path.GetDirectoryName(ConfigPath);
+                string? DirectoryPath = Path.GetDirectoryName(ConfigurationPath);
+
                 if (string.IsNullOrEmpty(DirectoryPath))
+
                 {
                     return;
+
                 }
+
                 nint Handle = CreateFileW(
                     DirectoryPath,
                     0x80000000,
@@ -2185,18 +2936,27 @@ namespace OpenGate.Server.Configuration
                     0x02000000,
                     nint.Zero
                 );
-                if (Handle == 0 || Handle == -1)
+
+                if (Handle is 0 or -1)
+
                 {
                     return;
+
                 }
+
                 try
+
                 {
                     _ = FlushFileBuffers(Handle);
+
                 }
                 finally
+
                 {
                     _ = CloseHandle(Handle);
+
                 }
+
             }
             catch (Exception) { }
         }
@@ -2220,18 +2980,23 @@ namespace OpenGate.Server.Configuration
         [return: MarshalAs(UnmanagedType.Bool)]
         private static partial bool CloseHandle(nint ObjectHandle);
 
-        private sealed class ConfigGuardHandle : IDisposable
+        private sealed class ConfigurationGuardHandle : IDisposable
+
         {
             private readonly FileStream Stream;
 
-            internal ConfigGuardHandle(FileStream Stream)
+            internal ConfigurationGuardHandle(FileStream Stream)
+
             {
                 this.Stream = Stream;
+
             }
 
             internal string ReadSnapshot()
+
             {
-                Stream.Seek(0, SeekOrigin.Begin);
+                _ = Stream.Seek(0, SeekOrigin.Begin);
+
                 using StreamReader Reader = new(
                     Stream,
                     Encoding.UTF8,
@@ -2239,90 +3004,118 @@ namespace OpenGate.Server.Configuration
                     bufferSize: 1024,
                     leaveOpen: true
                 );
+
                 return Reader.ReadToEnd();
+
             }
 
             internal byte[] ReadSnapshotBytes()
+
             {
-                Stream.Seek(0, SeekOrigin.Begin);
+                _ = Stream.Seek(0, SeekOrigin.Begin);
+
                 using MemoryStream Copy = new();
+
                 Stream.CopyTo(Copy);
+
                 return Copy.ToArray();
+
             }
 
             internal void WriteContents(string Contents)
+
             {
                 byte[] Bytes = new UTF8Encoding(false).GetBytes(Contents);
-                Stream.Seek(0, SeekOrigin.Begin);
+
+                _ = Stream.Seek(0, SeekOrigin.Begin);
+
                 Stream.Write(Bytes, 0, Bytes.Length);
                 Stream.SetLength(Bytes.Length);
                 Stream.Flush(flushToDisk: true);
             }
 
             public void Dispose()
+
             {
                 Stream.Dispose();
             }
+
         }
 
-        // The guard shares Read only: other processes may read, but write,
-        // delete, and rename of the destination are denied for the whole
-        // guarded operation. FileShare.None would also exclude readers,
-        // but it can never be acquired while ubiquitous reader/watcher
-        // handles (for example file indexing or sync engines) hold the
-        // configuration open, so Read is the compatible exclusion mode;
-        // our own readers retry across the brief guarded write.
+        private static ConfigurationGuardHandle? TryAcquireConfigurationGuard(string ConfigurationPath)
 
-        private static ConfigGuardHandle? TryAcquireConfigGuard(string ConfigPath)
         {
             try
+
             {
                 FileStream Stream = new(
-                    ConfigPath,
+                    ConfigurationPath,
                     FileMode.Open,
                     FileAccess.ReadWrite,
                     FileShare.Read
                 );
-                return new ConfigGuardHandle(Stream);
+
+                return new ConfigurationGuardHandle(Stream);
+
             }
             catch (Exception Ex)
                 when (Ex is IOException or UnauthorizedAccessException)
+
             {
                 return null;
+
             }
+
         }
 
         private static bool TryEnterSettingsMutex()
+
         {
             try
+
             {
                 if (SettingsMutex == null)
+
                 {
                     try
+
                     {
                         SettingsMutex = new Mutex(false, @"Global\OpenGate.SettingsSave");
+
                     }
                     catch (UnauthorizedAccessException)
+
                     {
                         SettingsMutex = new Mutex(false, @"Local\OpenGate.SettingsSave");
+
                     }
+
                 }
+
                 return SettingsMutex.WaitOne(TimeSpan.FromSeconds(5));
+
             }
             catch (AbandonedMutexException)
+
             {
                 return true;
+
             }
             catch (Exception Ex)
                 when (Ex is UnauthorizedAccessException or IOException or ObjectDisposedException)
+
             {
                 return false;
+
             }
+
         }
 
         private static void ExitSettingsMutex()
+
         {
             try
+
             {
                 SettingsMutex?.ReleaseMutex();
             }
@@ -2330,69 +3123,87 @@ namespace OpenGate.Server.Configuration
         }
 
         private static void EnsureRequiredSections(JsonElement RootElement)
+
         {
             if (RootElement.ValueKind != JsonValueKind.Object)
+
             {
                 throw new JsonException("Configuration file must contain a JSON object.");
+
             }
+
             HashSet<string> SectionNames = new(StringComparer.OrdinalIgnoreCase);
+
             foreach (JsonProperty Property in RootElement.EnumerateObject())
+
             {
                 _ = SectionNames.Add(Property.Name);
+
             }
+
             foreach (string RequiredSection in new[] { "Limits", "ReadFile", "Tools" })
+
             {
                 if (!SectionNames.Contains(RequiredSection))
+
                 {
                     throw new JsonException(
                         "Configuration section " + RequiredSection + " is required."
                     );
+
                 }
+
             }
+
         }
 
         private static ServerSettings NormalizeSettings(ServerSettings Settings)
+
         {
             if (
                 Settings.Limits == null
                 || Settings.ReadFile == null
                 || Settings.EditFile == null
                 || Settings.Tools == null
-                || Settings.Auth == null
+                || Settings.Authentication == null
             )
+
             {
                 throw new JsonException(
-                    "Configuration sections Limits, ReadFile, EditFile and Tools must be objects, not null."
+                    "Configuration sections Limits, ReadFile, EditFile, Tools and Authentication must be objects, not null."
                 );
+
             }
-            if (Settings.Port < 1 || Settings.Port > 65535)
+
+            Settings.ReadImage ??= new();
+            Settings.ReadPdf ??= new();
+            Settings.ReadNotebook ??= new();
+            Settings.ReadStructured ??= new();
+            Settings.EditNotebook ??= new();
+            Settings.EditSymbol ??= new();
+            Settings.UndoEdit ??= new();
+            Settings.LegacyPathPermissions = null;
+
+            if (Settings.Port is < 1 or > 65535)
+
             {
                 throw new JsonException("Port must be between 1 and 65535.");
-            }
-            ValidateLimits(Settings.Limits);
-            // Malformed/hand-edited configs can carry null or client-id-less
-            // records; filtering here keeps every consumer fail-closed
-            // instead of dereferencing null records in request handlers.
 
-            if (Settings.Auth.Clients == null)
-            {
-                Settings.Auth.Clients = [];
             }
-            else
-            {
-                Settings.Auth.Clients = Settings.Auth.Clients
-                    .Where(Entry => Entry != null && !string.IsNullOrWhiteSpace(Entry.ClientID))
-                    .ToList();
-            }
+
+            ValidateLimits(Settings.Limits);
+
+            Settings.Authentication.Clients = Settings.Authentication.Clients == null
+                ? []
+                : [.. Settings.Authentication.Clients.Where(Entry => Entry != null && !string.IsNullOrWhiteSpace(Entry.ClientID))];
+
             return Settings;
+
         }
 
         private static void ValidateLimits(LimitSettings Limits)
-        {
-            // Only the defaults are validated: caller-facing maximums were
-            // removed (Processor keeps very high anti-crash ceilings), and
-            // legacy Max* keys are stripped by the load-time migration.
 
+        {
             RequirePositive(Limits.DefaultLineCount, nameof(LimitSettings.DefaultLineCount));
             RequirePositive(Limits.DefaultByteCount, nameof(LimitSettings.DefaultByteCount));
             RequirePositive(
@@ -2407,11 +3218,15 @@ namespace OpenGate.Server.Configuration
         }
 
         private static void RequirePositive(int Value, string FieldName)
+
         {
             if (Value < 1)
+
             {
                 throw new JsonException(FieldName + " must be at least 1.");
+
             }
+
         }
 
         private static readonly string[] LegacyLimitKeys =
@@ -2425,38 +3240,55 @@ namespace OpenGate.Server.Configuration
         ];
 
         private static bool TryStripLegacyLimitKeys(string Contents, out string EffectiveContents)
+
         {
             EffectiveContents = Contents;
+
             JsonNode? Node = JsonNode.Parse(Contents);
             JsonObject? LimitsNode = null;
             JsonObject? ToolsNode = null;
+
             if (Node is JsonObject Root)
+
             {
                 foreach (KeyValuePair<string, JsonNode?> Property in Root)
+
                 {
                     if (
                         string.Equals(Property.Key, "Limits", StringComparison.OrdinalIgnoreCase)
                         && Property.Value is JsonObject LimitsObject
                     )
+
                     {
                         LimitsNode = LimitsObject;
+
                     }
                     else if (
                         string.Equals(Property.Key, "Tools", StringComparison.OrdinalIgnoreCase)
                         && Property.Value is JsonObject ToolsObject
                     )
+
                     {
                         ToolsNode = ToolsObject;
+
                     }
+
                 }
+
             }
+
             bool RemovedAny = false;
+
             if (LimitsNode != null)
+
             {
                 List<string> KeysToRemove = [];
+
                 foreach (KeyValuePair<string, JsonNode?> Property in LimitsNode)
+
                 {
                     foreach (string LegacyName in LegacyLimitKeys)
+
                     {
                         if (
                             string.Equals(
@@ -2465,26 +3297,36 @@ namespace OpenGate.Server.Configuration
                                 StringComparison.OrdinalIgnoreCase
                             )
                         )
+
                         {
                             KeysToRemove.Add(Property.Key);
+
                             break;
+
                         }
+
                     }
+
                 }
+
                 foreach (string Key in KeysToRemove)
+
                 {
                     _ = LimitsNode.Remove(Key);
-                }
-                RemovedAny = KeysToRemove.Count > 0;
-            }
-            if (ToolsNode != null)
-            {
-                // Tools.GlobalAccess was removed: unrestricted access is
-                // the default defined by the ReadFile permission values
-                // themselves, so the legacy key is simply stripped.
 
+                }
+
+                RemovedAny = KeysToRemove.Count > 0;
+
+            }
+
+            if (ToolsNode != null)
+
+            {
                 List<string> ToolsKeysToRemove = [];
+
                 foreach (KeyValuePair<string, JsonNode?> Property in ToolsNode)
+
                 {
                     if (
                         string.Equals(
@@ -2493,60 +3335,98 @@ namespace OpenGate.Server.Configuration
                             StringComparison.OrdinalIgnoreCase
                         )
                     )
+
                     {
                         ToolsKeysToRemove.Add(Property.Key);
                     }
+
                 }
+
                 foreach (string Key in ToolsKeysToRemove)
+
                 {
                     _ = ToolsNode.Remove(Key);
+
                 }
+
                 RemovedAny = RemovedAny || ToolsKeysToRemove.Count > 0;
+
             }
+
             if (!RemovedAny)
+
             {
                 return false;
+
             }
+
             EffectiveContents = Node!.ToJsonString();
+
             return true;
+
         }
 
         private static void EnsureNoDuplicateProperties(JsonElement Element)
+
         {
             if (Element.ValueKind == JsonValueKind.Object)
+
             {
                 HashSet<string> Seen = new(StringComparer.OrdinalIgnoreCase);
+
                 foreach (JsonProperty Property in Element.EnumerateObject())
+
                 {
                     if (!Seen.Add(Property.Name))
+
                     {
                         throw new JsonException(
                             "Configuration contains the duplicate property '" + Property.Name + "'."
                         );
+
                     }
+
                     EnsureNoDuplicateProperties(Property.Value);
                 }
+
             }
             else if (Element.ValueKind == JsonValueKind.Array)
+
             {
                 foreach (JsonElement Item in Element.EnumerateArray())
+
                 {
                     EnsureNoDuplicateProperties(Item);
                 }
+
             }
+
         }
 
         private static ServerSettings CreateDefaultSettings()
+
         {
             return new ServerSettings { Limits = new LimitSettings() };
+
         }
 
         private static ServerSettings CreateRestrictiveSettings()
+
         {
             return new ServerSettings
             {
                 Port = ServerSettings.DefaultPort,
                 Limits = new LimitSettings(),
+                ReadPdf = new ReadPdfPermissionSettings
+                {
+                    AllowPageRanges = false,
+                    AllowNetworkPaths = false,
+                    AllowTextExtraction = false,
+                    AllowEmbeddedImages = false,
+                    BlockSensitiveFiles = true,
+                    AllowHiddenOrSystemFiles = false,
+                    FollowLinks = false,
+                },
                 ReadFile = new ReadFilePermissionSettings
                 {
                     AllowSearch = false,
@@ -2562,65 +3442,143 @@ namespace OpenGate.Server.Configuration
                     AllowHiddenOrSystemFiles = false,
                     FollowLinks = false,
                 },
-                Tools = new ToolSettings { ReadFile = false },
                 EditFile = new EditFilePermissionSettings
                 {
-                    AllowReplaceFile = false,
-                    AllowReplaceText = false,
-                    AllowInsertText = false,
-                    AllowAppendPrepend = false,
-                    AllowDeleteText = false,
                     AllowLineEdits = false,
+                    AllowByteEdits = false,
+                    AllowInsertText = false,
+                    AllowDeleteText = false,
                     AllowRangeEdits = false,
                     AllowRegexEdits = false,
                     AllowPatchEdits = false,
+                    AllowReplaceFile = false,
+                    AllowReplaceText = false,
+                    AllowNetworkPaths = false,
+                    AllowAppendPrepend = false,
                     AllowMultiOperation = false,
-                    AllowByteEdits = false,
+                    BlockSensitiveFiles = true,
+                    AllowHiddenOrSystemFiles = false,
+                    FollowLinks = false,
+                },
+                UndoEdit = new UndoEditPermissionSettings
+                {
+                    AllowMetadata = false,
                     AllowNetworkPaths = false,
                     BlockSensitiveFiles = true,
                     AllowHiddenOrSystemFiles = false,
                     FollowLinks = false,
                 },
+                ReadImage = new ReadImagePermissionSettings
+                {
+                    AllowMetadata = false,
+                    AllowNetworkPaths = false,
+                    BlockSensitiveFiles = true,
+                    AllowHiddenOrSystemFiles = false,
+                    FollowLinks = false,
+                },
+                EditSymbol = new EditSymbolPermissionSettings
+                {
+                    AllowLocate = false,
+                    AllowRename = false,
+                    AllowReplace = false,
+                    AllowMetadata = false,
+                    AllowNetworkPaths = false,
+                    BlockSensitiveFiles = true,
+                    AllowHiddenOrSystemFiles = false,
+                    FollowLinks = false,
+                },
+                ReadNotebook = new ReadNotebookPermissionSettings
+                {
+                    AllowOutputs = false,
+                    AllowNetworkPaths = false,
+                    BlockSensitiveFiles = true,
+                    AllowHiddenOrSystemFiles = false,
+                    FollowLinks = false,
+                },
+                EditNotebook = new EditNotebookPermissionSettings
+                {
+                    AllowMetadata = false,
+                    AllowInsertCell = false,
+                    AllowDeleteCell = false,
+                    AllowReplaceCell = false,
+                    AllowNetworkPaths = false,
+                    BlockSensitiveFiles = true,
+                    AllowCellTypeChange = false,
+                    AllowHiddenOrSystemFiles = false,
+                    FollowLinks = false,
+                },
+                ReadStructured = new ReadStructuredPermissionSettings
+                {
+                    AllowMetadata = false,
+                    AllowNetworkPaths = false,
+                    BlockSensitiveFiles = true,
+                    AllowPathExpressions = false,
+                    AllowHiddenOrSystemFiles = false,
+                    AllowFullDocument = false,
+                    FollowLinks = false,
+                },
+                Tools = new ToolSettings
+                {
+                    ReadPdf = false,
+                    ReadFile = false,
+                    EditFile = false,
+                    UndoEdit = false,
+                    ReadImage = false,
+                    EditSymbol = false,
+                    ReadNotebook = false,
+                    EditNotebook = false,
+                    ReadStructured = false,
+                },
             };
+
         }
 
         private static string SerializeSettings(ServerSettings Settings)
+
         {
             string Json = JsonSerializer.Serialize(Settings, CreateJSONOptions());
+
             return InsertBlankLinesBetweenTopLevelSections(Json);
+
         }
 
-        // Configuration files are written with a blank line between
-        // top-level sections (Port, Limits, ReadFile, EditFile, Tools, Auth) so
-        // the file stays scannable by eye. Top-level properties are
-        // exactly the lines indented by two spaces; nested lines use
-        // four or more.
-
         private static string InsertBlankLinesBetweenTopLevelSections(string Json)
+
         {
             List<string> OutputLines = [];
             bool SeenTopLevelProperty = false;
+
             foreach (string Line in Json.Replace("\r\n", "\n").Split('\n'))
+
             {
                 bool IsTopLevelProperty =
                     Line.Length > 3
                     && Line[0] == ' '
                     && Line[1] == ' '
                     && Line[2] == '"';
+
                 if (IsTopLevelProperty)
+
                 {
                     if (SeenTopLevelProperty)
+
                     {
                         OutputLines.Add(string.Empty);
                     }
+
                     SeenTopLevelProperty = true;
+
                 }
+
                 OutputLines.Add(Line);
             }
+
             return string.Join(Environment.NewLine, OutputLines);
+
         }
 
         private static JsonSerializerOptions CreateJSONOptions()
+
         {
             return new JsonSerializerOptions
             {
@@ -2629,6 +3587,9 @@ namespace OpenGate.Server.Configuration
                 WriteIndented = true,
                 UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
             };
+
         }
+
     }
+
 }

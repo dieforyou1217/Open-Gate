@@ -1,6 +1,8 @@
 namespace OpenGate.Tools.EditFile
+
 {
     internal sealed class Request
+
     {
         public string Path { get; set; } = string.Empty;
         public string Mode { get; set; } = "ReplaceText";
@@ -25,6 +27,8 @@ namespace OpenGate.Tools.EditFile
         public string? PatchText { get; set; }
         public int? MaxReplacements { get; set; }
         public string? ExpectedOriginalSHA256 { get; set; }
+        public string? ReadSnapshotToken { get; set; }
+        public string? PreviewToken { get; set; }
         public string Encoding { get; set; } = "Auto";
         public string DecodingErrors { get; set; } = "Strict";
         public string NewlineMode { get; set; } = "Preserve";
@@ -32,4 +36,5 @@ namespace OpenGate.Tools.EditFile
         public bool IncludePreview { get; set; } = true;
         public int? MaxOutputCharacters { get; set; }
     }
+
 }

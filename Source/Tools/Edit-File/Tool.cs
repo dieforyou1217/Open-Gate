@@ -1,19 +1,26 @@
 using System.ComponentModel;
+
 using System.Text.Json;
 using System.Text.Json.Serialization;
+
 using Microsoft.AspNetCore.Http;
+
 using Microsoft.Extensions.DependencyInjection;
+
 using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
+
 using OpenGate.Activity;
 using OpenGate.Authentication;
 using OpenGate.Server.Configuration;
 
 namespace OpenGate.Tools.EditFile
+
 {
     [JsonConverter(typeof(JsonStringEnumConverter))]
     internal enum EditMode
+
     {
         ReplaceFile,
         ReplaceText,
@@ -31,6 +38,7 @@ namespace OpenGate.Tools.EditFile
 
     [JsonConverter(typeof(JsonStringEnumConverter))]
     internal enum OccurrenceKind
+
     {
         Single,
         First,
@@ -41,6 +49,7 @@ namespace OpenGate.Tools.EditFile
 
     [JsonConverter(typeof(JsonStringEnumConverter))]
     internal enum InsertPositionKind
+
     {
         Before,
         After,
@@ -48,6 +57,7 @@ namespace OpenGate.Tools.EditFile
 
     [JsonConverter(typeof(JsonStringEnumConverter))]
     internal enum TextEncodingKind
+
     {
         Auto,
         UTF8,
@@ -60,6 +70,7 @@ namespace OpenGate.Tools.EditFile
 
     [JsonConverter(typeof(JsonStringEnumConverter))]
     internal enum DecodingErrorKind
+
     {
         Replace,
         Strict,
@@ -67,6 +78,7 @@ namespace OpenGate.Tools.EditFile
 
     [JsonConverter(typeof(JsonStringEnumConverter))]
     internal enum EditNewlineKind
+
     {
         Preserve,
         KeepText,
@@ -77,14 +89,8 @@ namespace OpenGate.Tools.EditFile
 
     [McpServerToolType]
     internal static class Tool
-    {
-        // Authorization + pre-binding argument validation. The MCP SDK
-        // masks parameter binding failures behind a generic invocation
-        // error, discarding the actual cause; this filter runs before
-        // binding and reports the precise problem. Scope enforcement
-        // runs first: Edit-File requires either trusted loopback or a
-        // token granted the mcp:write scope, on every invocation.
 
+    {
         internal static readonly McpRequestFilter<
             CallToolRequestParams,
             CallToolResult
@@ -93,12 +99,13 @@ namespace OpenGate.Tools.EditFile
                 async (Context, CancellationToken) =>
                 {
                     if (Context.Params?.Name == "Edit-File")
+
                     {
                         IHttpContextAccessor? Accessor =
                             Context.Services?.GetService<IHttpContextAccessor>();
                         HttpContext? Http = Accessor?.HttpContext;
                         bool TrustedLoopback =
-                            Http?.Items[Service.TrustedLoopbackItemKey] as bool? == true;
+                            (Http?.Items[Service.TrustedLoopbackItemKey] as bool?) == true;
                         string? GrantedScope =
                             Http?.Items[Service.GrantedScopeItemKey] as string;
                         bool HasWriteScope =
@@ -106,31 +113,59 @@ namespace OpenGate.Tools.EditFile
                             && GrantedScope
                                 .Split(' ', StringSplitOptions.RemoveEmptyEntries)
                                 .Contains(Service.WriteScope);
-                        if (!TrustedLoopback && !HasWriteScope)
+                        bool HasReadScope =
+                            GrantedScope != null
+                            && GrantedScope
+                                .Split(' ', StringSplitOptions.RemoveEmptyEntries)
+                                .Contains(Service.ReadScope);
+                        bool RequiresWriteScope = true;
+
+                        if (
+                            Context.Params?.Arguments is { } CallArgumentsForScope
+                            && (
+                                !CallArgumentsForScope.TryGetValue(
+                                    "DryRun",
+                                    out JsonElement DryRunElement
+                                )
+                                || DryRunElement.ValueKind != JsonValueKind.False
+                            )
+                        )
                         {
-                            const string Problem =
-                                "AccessDenied: Edit-File requires trusted loopback access or a token granted the mcp:write scope. Reconnect the client with write access or enable Edit-File locally.";
-                            Diagnostics.RecordFailure("AccessDenied", Problem);
+                            RequiresWriteScope = false;
+                        }
+
+                        if (
+                            !TrustedLoopback
+                            && !(RequiresWriteScope ? HasWriteScope : HasWriteScope || HasReadScope)
+                        )
+
+                        {
+                            string Problem = RequiresWriteScope
+                                ? "AccessDenied: Edit-File requires trusted loopback access or a token granted the mcp:write scope. Reconnect the client with write access or enable Edit-File locally."
+                                : "AccessDenied: Edit-File requires trusted loopback access or a token granted the mcp:read scope. Reconnect the client with read access or enable Edit-File locally.";
+
+                            _ = Diagnostics.RecordFailure("AccessDenied", Problem);
+
                             App.Warning(
                                 "Edit-File failed [AccessDenied]: "
                                     + TruncateForLog(Problem, 300)
                             );
+
                             return new CallToolResult
                             {
                                 IsError = true,
                                 Content = [new TextContentBlock { Text = Problem }],
                             };
+
                         }
+
                     }
-                    // Legacy argument-name aliases: the binder is
-                    // case-sensitive, and OperationsJSON/LineEditsJSON
-                    // were spelled OperationsJson/LineEditsJson before
-                    // the acronym-casing rename. Accept both spellings.
 
                     if (
                         Context.Params?.Name == "Edit-File"
                         && Context.Params.Arguments is { } CallArguments
                     )
+
                     {
                         foreach (
                             (
@@ -141,64 +176,93 @@ namespace OpenGate.Tools.EditFile
                                 ("OperationsJson", "OperationsJSON"),
                                 ("LineEditsJson", "LineEditsJSON"),
                             }
+
                         )
+
                         {
                             if (
                                 CallArguments.TryGetValue(LegacyName, out JsonElement LegacyValue)
                                 && !CallArguments.ContainsKey(CurrentName)
                             )
+
                             {
                                 try
+
                                 {
-                                    CallArguments.Remove(LegacyName);
+                                    _ = CallArguments.Remove(LegacyName);
                                     CallArguments[CurrentName] = LegacyValue;
+
                                 }
                                 catch (NotSupportedException)
+
                                 {
                                     Dictionary<string, JsonElement> Copy = new(
                                         CallArguments,
                                         StringComparer.Ordinal
                                     )
+
                                     {
                                         [CurrentName] = LegacyValue,
                                     };
-                                    Copy.Remove(LegacyName);
+
+                                    _ = Copy.Remove(LegacyName);
                                     Context.Params.Arguments = Copy;
                                     CallArguments = Copy;
+
                                 }
+
                             }
+
                         }
+
                     }
+
                     string? ArgumentProblem = ValidateArguments(Context.Params);
+
                     if (ArgumentProblem == null)
+
                     {
                         return await Next(Context, CancellationToken);
+
                     }
-                    Diagnostics.RecordFailure("InvalidParameters", ArgumentProblem);
+
+                    _ = Diagnostics.RecordFailure("InvalidParameters", ArgumentProblem);
+
                     App.Warning(
                         "Edit-File failed [InvalidParameters]: "
                             + TruncateForLog(ArgumentProblem, 300)
                     );
+
                     return new CallToolResult
                     {
                         IsError = true,
                         Content = [new TextContentBlock { Text = ArgumentProblem }],
                     };
+
                 };
 
         private static string? ValidateArguments(CallToolRequestParams? Params)
+
         {
             if (Params == null || Params.Name != "Edit-File")
+
             {
                 return null;
+
             }
+
             System.Collections.Generic.IDictionary<string, JsonElement>? Arguments =
                 Params.Arguments;
+
             if (Arguments == null)
+
             {
                 return null;
+
             }
+
             Dictionary<string, string[]> EnumOptions = new(StringComparer.OrdinalIgnoreCase)
+
             {
                 ["Mode"] =
                 [
@@ -230,6 +294,7 @@ namespace OpenGate.Tools.EditFile
                 ["DecodingErrors"] = ["Replace", "Strict"],
                 ["NewlineMode"] = ["Preserve", "KeepText", "LF", "CRLF", "CR"],
             };
+
             string[] Int32Fields =
             [
                 "OccurrenceIndex",
@@ -258,78 +323,119 @@ namespace OpenGate.Tools.EditFile
                 "OperationsJSON",
                 "PatchText",
                 "ExpectedOriginalSHA256",
+                "ReadSnapshotToken",
+                "PreviewToken",
             ];
+
             foreach (KeyValuePair<string, JsonElement> Entry in Arguments)
+
             {
                 string FieldName = Entry.Key;
                 JsonElement Value = Entry.Value;
+
                 if (Value.ValueKind == JsonValueKind.Null)
+
                 {
                     continue;
+
                 }
+
                 if (EnumOptions.TryGetValue(FieldName, out string[]? Allowed))
+
                 {
                     if (Value.ValueKind != JsonValueKind.String)
+
                     {
                         return $"Invalid request parameters: {FieldName} must be a string.";
+
                     }
+
                     string Text = Value.GetString() ?? string.Empty;
+
                     if (
                         !Allowed.Any(Option =>
                             string.Equals(Option, Text, StringComparison.OrdinalIgnoreCase)
                         )
                     )
+
                     {
-                        return (
+                        return
                             $"Invalid request parameters: {FieldName} '{TruncateForLog(Text, 50)}' "
                             + $"is not supported. Supported values: {string.Join(", ", Allowed)}."
-                        );
+                        ;
+
                     }
+
                 }
                 else if (Int32Fields.Contains(FieldName, StringComparer.OrdinalIgnoreCase))
+
                 {
                     if (Value.ValueKind != JsonValueKind.Number)
+
                     {
                         return $"Invalid request parameters: {FieldName} must be a number.";
+
                     }
+
                     if (!Value.TryGetInt32(out _))
+
                     {
-                        return (
+                        return
                             $"Invalid request parameters: {FieldName} must be an integer "
                             + "between -2147483648 and 2147483647."
-                        );
+                        ;
+
                     }
+
                 }
                 else if (Int64Fields.Contains(FieldName, StringComparer.OrdinalIgnoreCase))
+
                 {
                     if (Value.ValueKind != JsonValueKind.Number)
+
                     {
                         return $"Invalid request parameters: {FieldName} must be a number.";
+
                     }
+
                     if (!Value.TryGetInt64(out _))
+
                     {
                         return $"Invalid request parameters: {FieldName} must be an integer.";
+
                     }
+
                 }
                 else if (BooleanFields.Contains(FieldName, StringComparer.OrdinalIgnoreCase))
+
                 {
                     if (
                         Value.ValueKind is not JsonValueKind.True
                         and not JsonValueKind.False
                     )
+
                     {
                         return $"Invalid request parameters: {FieldName} must be a boolean.";
+
                     }
+
                 }
                 else if (StringFields.Contains(FieldName, StringComparer.OrdinalIgnoreCase))
+
                 {
                     if (Value.ValueKind != JsonValueKind.String)
+
                     {
                         return $"Invalid request parameters: {FieldName} must be a string.";
+
                     }
+
                 }
+
             }
+
             return null;
+
         }
 
         [McpServerTool(
@@ -343,8 +449,9 @@ namespace OpenGate.Tools.EditFile
             OutputSchemaType = typeof(Result)
         )]
         [Description(
-            "Edits a single regular file on this local computer through precise, transactional operations: whole-file replacement, exact-text replacement with occurrence controls, insertion at anchors/lines/positions, append/prepend, deletion, line-range edits, character/byte range replacement, regex replacement, unified-diff patches, ordered multi-operation transactions, and binary-safe byte edits. Every commit requires the ExpectedOriginalSHA256 of the file as read beforehand and writes through a same-directory temporary file with an atomic replace; the original is never truncated or partially overwritten. DryRun (the default) previews the unified diff and resulting fingerprints without modifying anything. Encoding, BOM, and newline conventions are detected and preserved; inserted text is verbatim apart from newline-convention conversion. Disabled by default: enable Edit-File in Configure Tools locally, and remote callers need a token granted the mcp:write scope."
+            "Edits a single regular file on this local computer through precise, transactional operations: whole-file replacement, exact-text replacement with occurrence controls, insertion at anchors/lines/positions, append/prepend, deletion, line-range edits, character/byte range replacement, regex replacement, unified-diff patches, ordered multi-operation transactions, and binary-safe byte edits. Every commit requires the ExpectedOriginalSHA256 of the file as read beforehand and writes through a same-directory temporary file with an atomic replace; the original is never truncated or partially overwritten. DryRun (the default) previews the unified diff and resulting fingerprints without modifying anything and returns a PreviewToken bound to that exact operation. Presenting ReadSnapshotToken from Read-File binds the edit to the inspected file state. Successful commits return an UndoToken for verified rollback through Undo-Edit. Encoding, BOM, and newline conventions are detected and preserved; inserted text is verbatim apart from newline-convention conversion. Disabled by default: enable Edit-File in Configure Tools locally; remote dry runs need only the mcp:read scope, while commits need a token granted the mcp:write scope."
         )]
+
         public static CallToolResult Execute(
             [Description(
                 "File path to edit. Device paths, reserved device names, and alternate data streams are rejected. Append, Prepend, InsertText without a search anchor, and ReplaceFile can create a missing file; all other modes require an existing file."
@@ -435,6 +542,14 @@ namespace OpenGate.Tools.EditFile
             )]
                 string? ExpectedOriginalSHA256 = null,
             [Description(
+                "ReadSnapshotToken returned by a previous Read-File of this file. When present, the target path, filesystem identity, size, modification time, and content fingerprint are verified against it in both preview and commit; mismatches are refused."
+            )]
+                string? ReadSnapshotToken = null,
+            [Description(
+                "PreviewToken returned by the dry-run preview of this exact operation. When present on a commit, it is verified (signature, expiry, target identity, original and intended fingerprints, exact parameters) and consumed; mismatches are refused. Dry runs ignore it and mint a fresh token."
+            )]
+                string? PreviewToken = null,
+            [Description(
                 "Text encoding: Auto (default; BOM detection, then UTF-8), UTF8, UTF16LE, UTF16BE, UTF32LE, UTF32BE, or ASCII. The detected encoding and BOM are preserved on write."
             )]
                 TextEncodingKind Encoding = TextEncodingKind.Auto,
@@ -460,8 +575,10 @@ namespace OpenGate.Tools.EditFile
                 int? MaxOutputCharacters = null,
             IProgress<ProgressNotificationValue>? Progress = null
         )
+
         {
             try
+
             {
                 Progress?.Report(
                     new ProgressNotificationValue
@@ -470,14 +587,18 @@ namespace OpenGate.Tools.EditFile
                         Total = 100,
                         Message = "Open-Gate: Validating configuration and path...",
                     }
+
                 );
                 ServerSettings Settings = SettingsLoader.LoadOrCreate();
                 if (!Settings.Tools.EditFile)
+
                 {
                     throw new InvalidOperationException(
                         "Edit-File is disabled by local permissions in Configure Tools."
                     );
+
                 }
+
                 Result Result = Processor.Execute(
                     new Request
                     {
@@ -504,6 +625,8 @@ namespace OpenGate.Tools.EditFile
                         PatchText = PatchText,
                         MaxReplacements = MaxReplacements,
                         ExpectedOriginalSHA256 = ExpectedOriginalSHA256,
+                        ReadSnapshotToken = ReadSnapshotToken,
+                        PreviewToken = PreviewToken,
                         Encoding = Encoding.ToString(),
                         DecodingErrors = DecodingErrors.ToString(),
                         NewlineMode = NewlineMode.ToString(),
@@ -513,6 +636,7 @@ namespace OpenGate.Tools.EditFile
                     },
                     Settings
                 );
+
                 Progress?.Report(
                     new ProgressNotificationValue
                     {
@@ -522,6 +646,7 @@ namespace OpenGate.Tools.EditFile
                             ? $"Open-Gate: Committed {Mode} edit ({Result.FileSizeAfter} bytes)."
                             : $"Open-Gate: Previewed {Mode} edit (no changes made).",
                     }
+
                 );
                 CallToolResult ToolResult = CreateSuccessResult(Result);
                 Diagnostics.RecordSuccess(
@@ -530,6 +655,7 @@ namespace OpenGate.Tools.EditFile
                 return ToolResult;
             }
             catch (McpException McpError)
+
             {
                 Progress?.Report(
                     new ProgressNotificationValue
@@ -538,8 +664,9 @@ namespace OpenGate.Tools.EditFile
                         Total = 100,
                         Message = "Open-Gate: Edit-File failed.",
                     }
+
                 );
-                Diagnostics.RecordFailure("ToolError", McpError.Message);
+                _ = Diagnostics.RecordFailure("ToolError", McpError.Message);
                 App.Warning(
                     "Edit-File failed [ToolError]: " + TruncateForLog(McpError.Message, 300)
                 );
@@ -548,8 +675,10 @@ namespace OpenGate.Tools.EditFile
                     IsError = true,
                     Content = [new TextContentBlock { Text = McpError.Message }],
                 };
+
             }
             catch (Exception ExceptionObject)
+
             {
                 Progress?.Report(
                     new ProgressNotificationValue
@@ -558,6 +687,7 @@ namespace OpenGate.Tools.EditFile
                         Total = 100,
                         Message = "Open-Gate: Edit-File failed.",
                     }
+
                 );
                 (string Category, string Message) =
                     ExceptionObject is Processor.EditException EditError
@@ -571,36 +701,52 @@ namespace OpenGate.Tools.EditFile
                     + TruncateForLog(ExceptionObject.Message, 300)
                 );
                 if (Category == "Internal")
+
                 {
                     Message +=
                         $" Reference {Reference}: report this ID if you contact support; "
                         + "the full error was logged in Open-Gate activity.";
+
                 }
+
                 return new CallToolResult
                 {
                     IsError = true,
                     Content = [new TextContentBlock { Text = Message }],
                 };
+
             }
+
         }
 
         private static CallToolResult CreateSuccessResult(Result Result)
+
         {
             CallToolResult CallToolResult = new();
             List<ContentBlock> Content = [new TextContentBlock { Text = Result.Preview ?? string.Empty }];
+
             CallToolResult.Content = Content;
+
             string Json = JsonSerializer.Serialize(Result);
+
             CallToolResult.StructuredContent = JsonDocument.Parse(Json).RootElement.Clone();
             CallToolResult.IsError = false;
+
             return CallToolResult;
+
         }
 
         private static string TruncateForLog(string Text, int MaxLength)
+
         {
             string SingleLine = Text.ReplaceLineEndings(" ").Trim();
+
             return SingleLine.Length <= MaxLength
                 ? SingleLine
-                : SingleLine[..MaxLength] + "…";
+                : SingleLine[..MaxLength] + '…';
+
         }
+
     }
+
 }

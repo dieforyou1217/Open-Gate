@@ -1,8 +1,10 @@
 using System.ComponentModel;
 
 namespace OpenGate.Tools.ReadFile
+
 {
     internal sealed class Result
+
     {
         [Description("Full path of the file read.")]
         public string Path { get; set; } = string.Empty;
@@ -71,29 +73,22 @@ namespace OpenGate.Tools.ReadFile
             "Identity of the file snapshot this Search page was produced from (size, sampled content hash, path and search fingerprints, modification time, and filesystem identity from the opened handle). Primary identity is a 64-bit volume serial plus a 128-bit file identifier; on filesystems without FileIdInfo support the fallback identity is the 64-bit volume field (32-bit basic-info serial zero-extended) plus a 64-bit file index, restricted to explicitly unsupported-filesystem errors — unexpected identity failures refuse the search instead of issuing a snapshot. Pass it back unchanged as SearchSnapshot on every continuation page: malformed snapshots, snapshots from another file or search, file changes, and legacy/downgraded snapshots without full identity verification are each refused with their specific reason instead of silently mixing results."
         )]
         public string? SearchSnapshot { get; set; }
-
-        // Indexes (into the formatted line list) of emitted match lines.
-        // Internal only: used to recount delivered matches after
-        // output-limit truncation without serializing into the schema.
-
-        internal List<int>? MatchLineIndexes { get; set; }
-
+        [Description("Opaque receipt bound to the exact file state this read inspected (canonical path, filesystem identity, size, modification time, and content fingerprint). Present it to Edit-File as ReadSnapshotToken to prove the edit targets the state you read; mismatches are refused. Omitted when a verified identity cannot be established for the file.")]
+        public string? ReadSnapshotToken { get; set; }
         [Description("SHA-256 hash of the full file, when requested.")]
         public string? SHA256 { get; set; }
-
         [Description("Creation timestamp (UTC), when metadata is included.")]
         public string? CreatedUTC { get; set; }
-
         [Description("Last-modified timestamp (UTC), when metadata is included.")]
         public string? LastModifiedUTC { get; set; }
-
         [Description("Last-access timestamp (UTC), when metadata is included.")]
         public string? LastAccessUTC { get; set; }
-
         [Description("Whether the file is read-only, when metadata is included.")]
         public bool? IsReadOnly { get; set; }
-
         [Description("Returned file content, or a short status message in Metadata mode.")]
         public string Content { get; set; } = string.Empty;
+
+        internal List<int>? MatchLineIndexes { get; set; }
     }
+
 }

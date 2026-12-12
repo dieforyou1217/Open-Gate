@@ -1,6 +1,23 @@
 namespace OpenGate.Server.Configuration
+
 {
+
+    internal interface IPathPermissionSettings
+
+    {
+
+        bool AllowNetworkPaths { get; }
+
+        bool BlockSensitiveFiles { get; }
+
+        bool AllowHiddenOrSystemFiles { get; }
+
+        bool FollowLinks { get; }
+
+    }
+
     internal sealed class LimitSettings
+
     {
         public int DefaultLineCount { get; set; } = 400;
         public int DefaultByteCount { get; set; } = 8192;
@@ -10,16 +27,21 @@ namespace OpenGate.Server.Configuration
     }
 
     internal sealed class ToolSettings
+
     {
+        public bool ReadPdf { get; set; } = true;
         public bool ReadFile { get; set; } = true;
-
-        // Writers are opt-in: Edit-File ships disabled and must be
-        // explicitly enabled in Configure Tools.
-
         public bool EditFile { get; set; }
+        public bool UndoEdit { get; set; }
+        public bool ReadImage { get; set; } = true;
+        public bool EditSymbol { get; set; }
+        public bool ReadNotebook { get; set; } = true;
+        public bool EditNotebook { get; set; }
+        public bool ReadStructured { get; set; } = true;
     }
 
-    internal sealed class ReadFilePermissionSettings
+    internal sealed class ReadFilePermissionSettings : IPathPermissionSettings
+
     {
         public bool AllowSearch { get; set; } = true;
         public bool AllowSHA256 { get; set; } = true;
@@ -30,27 +52,110 @@ namespace OpenGate.Server.Configuration
         public bool AllowMetadata { get; set; } = true;
         public bool AllowNetworkPaths { get; set; } = true;
         public bool AllowRegex { get; set; } = true;
-        public bool BlockSensitiveFiles { get; set; }
+        public bool BlockSensitiveFiles { get; set; } = true;
         public bool AllowHiddenOrSystemFiles { get; set; } = true;
         public bool FollowLinks { get; set; } = true;
     }
 
-    internal sealed class EditFilePermissionSettings
+    internal sealed class EditFilePermissionSettings : IPathPermissionSettings
+
     {
-        public bool AllowReplaceFile { get; set; } = true;
-        public bool AllowReplaceText { get; set; } = true;
-        public bool AllowInsertText { get; set; } = true;
-        public bool AllowAppendPrepend { get; set; } = true;
-        public bool AllowDeleteText { get; set; } = true;
         public bool AllowLineEdits { get; set; } = true;
+        public bool AllowByteEdits { get; set; } = true;
+        public bool AllowInsertText { get; set; } = true;
+        public bool AllowDeleteText { get; set; } = true;
         public bool AllowRangeEdits { get; set; } = true;
         public bool AllowRegexEdits { get; set; } = true;
         public bool AllowPatchEdits { get; set; } = true;
-        public bool AllowMultiOperation { get; set; } = true;
-        public bool AllowByteEdits { get; set; } = true;
+        public bool AllowReplaceFile { get; set; } = true;
+        public bool AllowReplaceText { get; set; } = true;
         public bool AllowNetworkPaths { get; set; } = true;
-        public bool BlockSensitiveFiles { get; set; }
+        public bool AllowAppendPrepend { get; set; } = true;
+        public bool AllowMultiOperation { get; set; } = true;
+        public bool BlockSensitiveFiles { get; set; } = true;
         public bool AllowHiddenOrSystemFiles { get; set; } = true;
         public bool FollowLinks { get; set; } = true;
     }
+
+    internal sealed class ReadPdfPermissionSettings : IPathPermissionSettings
+
+    {
+        public bool AllowPageRanges { get; set; } = true;
+        public bool AllowNetworkPaths { get; set; } = true;
+        public bool AllowTextExtraction { get; set; } = true;
+        public bool AllowEmbeddedImages { get; set; } = true;
+        public bool BlockSensitiveFiles { get; set; } = true;
+        public bool AllowHiddenOrSystemFiles { get; set; } = true;
+        public bool FollowLinks { get; set; } = true;
+    }
+
+    internal sealed class UndoEditPermissionSettings : IPathPermissionSettings
+
+    {
+        public bool AllowMetadata { get; set; } = true;
+        public bool AllowNetworkPaths { get; set; } = true;
+        public bool BlockSensitiveFiles { get; set; } = true;
+        public bool AllowHiddenOrSystemFiles { get; set; } = true;
+        public bool FollowLinks { get; set; } = true;
+    }
+
+    internal sealed class ReadImagePermissionSettings : IPathPermissionSettings
+
+    {
+        public bool AllowMetadata { get; set; } = true;
+        public bool AllowNetworkPaths { get; set; } = true;
+        public bool BlockSensitiveFiles { get; set; } = true;
+        public bool AllowHiddenOrSystemFiles { get; set; } = true;
+        public bool FollowLinks { get; set; } = true;
+    }
+
+    internal sealed class EditSymbolPermissionSettings : IPathPermissionSettings
+
+    {
+        public bool AllowLocate { get; set; } = true;
+        public bool AllowRename { get; set; } = true;
+        public bool AllowReplace { get; set; } = true;
+        public bool AllowMetadata { get; set; } = true;
+        public bool AllowNetworkPaths { get; set; } = true;
+        public bool BlockSensitiveFiles { get; set; } = true;
+        public bool AllowHiddenOrSystemFiles { get; set; } = true;
+        public bool FollowLinks { get; set; } = true;
+    }
+
+    internal sealed class ReadNotebookPermissionSettings : IPathPermissionSettings
+
+    {
+        public bool AllowOutputs { get; set; } = true;
+        public bool AllowNetworkPaths { get; set; } = true;
+        public bool BlockSensitiveFiles { get; set; } = true;
+        public bool AllowHiddenOrSystemFiles { get; set; } = true;
+        public bool FollowLinks { get; set; } = true;
+    }
+
+    internal sealed class EditNotebookPermissionSettings : IPathPermissionSettings
+
+    {
+        public bool AllowMetadata { get; set; } = true;
+        public bool AllowInsertCell { get; set; } = true;
+        public bool AllowDeleteCell { get; set; } = true;
+        public bool AllowReplaceCell { get; set; } = true;
+        public bool AllowNetworkPaths { get; set; } = true;
+        public bool BlockSensitiveFiles { get; set; } = true;
+        public bool AllowCellTypeChange { get; set; } = true;
+        public bool AllowHiddenOrSystemFiles { get; set; } = true;
+        public bool FollowLinks { get; set; } = true;
+    }
+
+    internal sealed class ReadStructuredPermissionSettings : IPathPermissionSettings
+
+    {
+        public bool AllowMetadata { get; set; } = true;
+        public bool AllowNetworkPaths { get; set; } = true;
+        public bool BlockSensitiveFiles { get; set; } = true;
+        public bool AllowPathExpressions { get; set; } = true;
+        public bool AllowHiddenOrSystemFiles { get; set; } = true;
+        public bool AllowFullDocument { get; set; } = true;
+        public bool FollowLinks { get; set; } = true;
+    }
+
 }

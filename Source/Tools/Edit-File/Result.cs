@@ -1,8 +1,10 @@
 using System.ComponentModel;
 
 namespace OpenGate.Tools.EditFile
+
 {
     internal sealed class Result
+
     {
         [Description("Full path of the file edited.")]
         public string Path { get; set; } = string.Empty;
@@ -98,8 +100,19 @@ namespace OpenGate.Tools.EditFile
         public string? Preview { get; set; }
 
         [Description(
+            "Opaque token returned by dry runs binding this exact previewed operation (target identity, original and intended fingerprints, mode, and exact parameters). Present it on the commit to prove the committed operation is the previewed one; the token is single-use."
+        )]
+        public string? PreviewToken { get; set; }
+
+        [Description(
+            "Opaque undo token returned by successful commits. Present it to Undo-Edit to restore the previous contents; undo is refused unless the file still matches the committed result exactly."
+        )]
+        public string? UndoToken { get; set; }
+
+        [Description(
             "Non-fatal notices about the edit (for example metadata that cannot be preserved, or a dry-run fingerprint mismatch that would block a commit)."
         )]
         public List<string> Warnings { get; set; } = [];
     }
+
 }

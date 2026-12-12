@@ -1,6 +1,8 @@
 namespace OpenGate.Tools.ReadFile
+
 {
     internal sealed class Request
+
     {
         public string Path { get; set; } = string.Empty;
         public string Mode { get; set; } = "Text";
@@ -27,4 +29,5 @@ namespace OpenGate.Tools.ReadFile
         public bool IncludeSHA256 { get; set; }
         public int? MaxOutputCharacters { get; set; }
     }
+
 }

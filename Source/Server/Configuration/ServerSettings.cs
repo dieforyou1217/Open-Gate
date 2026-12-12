@@ -1,19 +1,37 @@
+using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace OpenGate.Server.Configuration
+
 {
     internal sealed class ServerSettings
+
     {
-        internal const int DefaultPort = 8010;
         public int Port { get; set; } = DefaultPort;
         public LimitSettings Limits { get; set; } = new();
+        public ReadPdfPermissionSettings ReadPdf { get; set; } = new();
         public ReadFilePermissionSettings ReadFile { get; set; } = new();
         public EditFilePermissionSettings EditFile { get; set; } = new();
+        public UndoEditPermissionSettings UndoEdit { get; set; } = new();
+        public ReadImagePermissionSettings ReadImage { get; set; } = new();
+        public EditSymbolPermissionSettings EditSymbol { get; set; } = new();
+        public ReadNotebookPermissionSettings ReadNotebook { get; set; } = new();
+        public EditNotebookPermissionSettings EditNotebook { get; set; } = new();
+        public ReadStructuredPermissionSettings ReadStructured { get; set; } = new();
+
+        [JsonPropertyName("PathPermissions")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public JsonElement? LegacyPathPermissions { get; set; }
+
         public ToolSettings Tools { get; set; } = new();
-        public AuthSettings Auth { get; set; } = new();
+        [JsonPropertyName("Auth")]
+        public AuthenticationSettings Authentication { get; set; } = new();
+
+        internal const int DefaultPort = 8010;
     }
 
-    internal sealed class AuthSettings
+    internal sealed class AuthenticationSettings
+
     {
         public string? OwnerSecretHash { get; set; }
         public string? OwnerSecretEncrypted { get; set; }
@@ -30,11 +48,9 @@ namespace OpenGate.Server.Configuration
         public List<string> RegisteredRedirectURIs { get; set; } = [];
         public long? AccessTokenIssuedAtUnixSeconds { get; set; }
         public long? PreviousAccessTokenIssuedAtUnixSeconds { get; set; }
-        public string? RegisteredAuthMethod { get; set; }
+        [JsonPropertyName("RegisteredAuthMethod")]
+        public string? RegisteredAuthenticationMethod { get; set; }
         public List<string> RegisteredGrantTypes { get; set; } = [];
-
-        // Scope requested at registration; authorization requests may
-        // only ask for a subset of it (see IsScopeRegistered).
 
         public string? RegisteredScope { get; set; }
         public string? PendingClientID { get; set; }
@@ -42,31 +58,27 @@ namespace OpenGate.Server.Configuration
 
         [JsonPropertyName("PendingRedirectUris")]
         public List<string> PendingRedirectURIs { get; set; } = [];
-        public string? PendingAuthMethod { get; set; }
+        [JsonPropertyName("PendingAuthMethod")]
+        public string? PendingAuthenticationMethod { get; set; }
         public List<string> PendingGrantTypes { get; set; } = [];
         public string? PendingScope { get; set; }
         public string? IDTokenSigningKeyEncrypted { get; set; }
         public string? OwnerEmail { get; set; }
         public string? GrantedScope { get; set; }
 
-        // Dynamic per-client registry: every owner-approved client keeps
-        // its own registration and token pair, so activating a new client
-        // never revokes tokens another client is still using. The flat
-        // fields above remain as a mirror of the most recently activated
-        // client for backward compatibility. Rotating the owner secret
-        // clears this list (and the legacy pair) entirely.
-
         public List<ClientRecord> Clients { get; set; } = [];
     }
 
     internal sealed class ClientRecord
+
     {
         public string? ClientID { get; set; }
         public string? ClientSecretHash { get; set; }
 
         [JsonPropertyName("RedirectUris")]
         public List<string> RedirectURIs { get; set; } = [];
-        public string? AuthMethod { get; set; }
+        [JsonPropertyName("AuthMethod")]
+        public string? AuthenticationMethod { get; set; }
         public List<string> GrantTypes { get; set; } = [];
         public string? AccessTokenHash { get; set; }
         public string? RefreshTokenHash { get; set; }
@@ -77,4 +89,5 @@ namespace OpenGate.Server.Configuration
         public long? PreviousAccessTokenIssuedAtUnixSeconds { get; set; }
         public string? GrantedScope { get; set; }
     }
+
 }
