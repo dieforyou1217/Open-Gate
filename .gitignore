@@ -1,0 +1,11 @@
+Build/Cache/
+Build/Debug/
+Build/Release/
+
+.env
+.env.*
+
+.editorconfig
+
+AGENTS.md
+*.zip

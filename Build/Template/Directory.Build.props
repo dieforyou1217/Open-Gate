@@ -1,0 +1,6 @@
+<Project>
+  <PropertyGroup>
+    <BaseIntermediateOutputPath>..\Cache\</BaseIntermediateOutputPath>
+    <MSBuildProjectExtensionsPath>..\Cache\</MSBuildProjectExtensionsPath>
+  </PropertyGroup>
+</Project>
