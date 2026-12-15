@@ -30,6 +30,8 @@ namespace OpenGate.Server.Configuration
         public int DefaultGrepFiles { get; set; } = 200;
         public int DefaultGrepMaxScanBytes { get; set; } = 16 * 1024 * 1024;
         public int DefaultWriteContentBytes { get; set; } = 4 * 1024 * 1024;
+        public int DefaultCommandTimeoutSeconds { get; set; } = 60;
+        public int DefaultCommandMaxOutputCharacters { get; set; } = 50_000;
     }
 
     internal sealed class ToolSettings
@@ -48,6 +50,8 @@ namespace OpenGate.Server.Configuration
         public bool Grep { get; set; } = true;
         public bool WriteFile { get; set; }
         public bool MoveFile { get; set; }
+        public bool RunCommand { get; set; }
+        public bool DeleteFile { get; set; }
     }
 
     internal sealed class ReadFilePermissionSettings : IPathPermissionSettings
@@ -205,6 +209,29 @@ namespace OpenGate.Server.Configuration
     internal sealed class MoveFilePermissionSettings : IPathPermissionSettings
 
     {
+        public bool AllowNetworkPaths { get; set; } = true;
+        public bool BlockSensitiveFiles { get; set; } = true;
+        public bool AllowHiddenOrSystemFiles { get; set; } = true;
+        public bool FollowLinks { get; set; } = true;
+    }
+
+    internal sealed class RunCommandPermissionSettings : IPathPermissionSettings
+
+    {
+        public bool AllowExecution { get; set; } = true;
+        public bool AllowShell { get; set; } = true;
+        public bool AllowNetworkPaths { get; set; } = true;
+        public bool BlockSensitiveFiles { get; set; } = true;
+        public bool AllowHiddenOrSystemFiles { get; set; } = true;
+        public bool FollowLinks { get; set; } = true;
+    }
+
+    internal sealed class DeleteFilePermissionSettings : IPathPermissionSettings
+
+    {
+        public bool AllowRecycleBin { get; set; } = true;
+        public bool AllowPermanentDelete { get; set; } = true;
+        public bool AllowDirectoryDelete { get; set; } = true;
         public bool AllowNetworkPaths { get; set; } = true;
         public bool BlockSensitiveFiles { get; set; } = true;
         public bool AllowHiddenOrSystemFiles { get; set; } = true;

@@ -371,7 +371,7 @@ namespace OpenGate.Authentication
                             && ScopeElement.ValueKind == JsonValueKind.String
                             && !string.IsNullOrEmpty(ScopeElement.GetString())
                                 ? ScopeElement.GetString()!
-                                : ReadScope;
+                                : FullAccessScope;
                         string ClientID = Guid.NewGuid().ToString("N");
                         string ClientSecret = NewToken();
                         string ClientSecretHash = HashSecret(ClientSecret);
@@ -564,9 +564,7 @@ namespace OpenGate.Authentication
                         + "<label for=\"scope\">Granted Scopes:</label>"
                         + "<input id=\"scope\" type=\"text\" name=\"scope\" value=\""
                         + HTMLEncodeText(
-                            string.IsNullOrWhiteSpace(Context.Request.Query["scope"].ToString())
-                                ? ReadScope
-                                : Context.Request.Query["scope"].ToString()
+                            EnsureWriteScope(Context.Request.Query["scope"].ToString())
                         )
                         + "\">"
                         + HiddenFields

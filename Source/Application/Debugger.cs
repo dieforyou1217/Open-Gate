@@ -221,6 +221,31 @@ namespace OpenGate
                 ("PreviewToken", "Preview Token", null),
                 ("IncludeMetadata", "Metadata", null),
             ],
+            ["Run-Command"] =
+            [
+                ("Shell", "Shell", null),
+                ("Executable", "Executable", null),
+                ("CommandLine", "Command", null),
+                ("Arguments", "Arguments", null),
+                ("WorkingDirectory", "Working Directory", null),
+                ("StandardInput", "Input", null),
+                ("Environment", "Environment", null),
+                ("TimeoutSeconds", "Timeout", null),
+                ("MaxOutputCharacters", "Max Output", null),
+                ("DryRun", "Dry Run", null),
+                ("PreviewToken", "Preview Token", null),
+            ],
+            ["Delete-File"] =
+            [
+                ("Path", "Path", null),
+                ("DryRun", "Dry Run", null),
+                ("Recursive", "Recursive", null),
+                ("UseRecycleBin", "Recycle Bin", null),
+                ("IncludeEntries", "Entries", null),
+                ("ExpectedSHA256", "Expected SHA-256", null),
+                ("PreviewToken", "Preview Token", null),
+                ("IncludeMetadata", "Metadata", null),
+            ],
         };
 
         internal static readonly McpRequestFilter<CallToolRequestParams, CallToolResult> ToolCallFilter =
@@ -442,6 +467,12 @@ namespace OpenGate
                 AddField("FilesWithMatches", "Matched files");
                 AddField("BytesWritten", "Bytes written");
                 AddField("BytesMoved", "Bytes moved");
+                AddField("ExitCode", "Exit");
+                AddField("Shell", "Shell");
+                AddField("OutputCharacters", "Output Characters");
+                AddField("DurationMilliseconds", "Duration Milliseconds");
+                AddField("EntriesAffected", "Entries");
+                AddField("RecycleBinUsed", "Recycled");
 
                 if (
                     Structured.TryGetProperty("Truncated", out JsonElement TruncatedValue)
@@ -452,6 +483,16 @@ namespace OpenGate
 
                     Parts.Add("Truncated");
 
+                }
+
+                bool TimedOut =
+                    Structured.TryGetProperty("TimedOut", out JsonElement TimedOutValue)
+                    && TimedOutValue.ValueKind == JsonValueKind.True;
+
+                if (TimedOut)
+
+                {
+                    Parts.Add("Timed out");
                 }
 
                 int SkippedCount = 0;
@@ -495,7 +536,7 @@ namespace OpenGate
 
                 }
 
-                bool HasWarnings = HasListWarnings || SkippedCount > 0;
+                bool HasWarnings = HasListWarnings || SkippedCount > 0 || TimedOut;
 
                 if (Parts.Count > 0)
                 {

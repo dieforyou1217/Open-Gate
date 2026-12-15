@@ -1129,6 +1129,14 @@ namespace OpenGate.Menu
         {
             OptionRows.Clear();
             int SeparatorMode = 0;
+            int KeyWidth = 0;
+
+            foreach (Option MenuOption in MenuOptions)
+
+            {
+                KeyWidth = Math.Max(KeyWidth, MenuOption.OptionKey.Length);
+            }
+
             bool AutoSeparators =
                 Painter.SafeWindowHeight() >= 30
                 && MenuOptions.Count > 0
@@ -1177,7 +1185,7 @@ namespace OpenGate.Menu
                 string Value = Flag ? ">" : " ";
                 string Value2 = Option.OptionKey.Length == 0
                     ? $"{Value} {Option.OptionLabel}"
-                    : $"{Value} [{Option.OptionKey}]: {Option.OptionLabel}";
+                    : $"{Value} [{Option.OptionKey.PadLeft(KeyWidth)}]: {Option.OptionLabel}";
                 ConsoleColor BaseColor = Flag
                     ? ConsoleColor.DarkYellow
                     : Option.Color ?? Console.ForegroundColor;
@@ -1502,7 +1510,7 @@ namespace OpenGate.Menu
                     "Read-Image" or "Read-PDF" or "Read-Notebook" => ConsoleColor.DarkGray,
                     "Read-Structured" or "Edit-Notebook" or "Edit-Symbol" => ConsoleColor.DarkGray,
                     "List-Directory" or "Grep" => ConsoleColor.DarkGray,
-                    "Write-File" or "Move-File" => ConsoleColor.DarkGray,
+                    "Write-File" or "Move-File" or "Run-Command" or "Delete-File" => ConsoleColor.DarkGray,
                     _ => null,
                 };
 

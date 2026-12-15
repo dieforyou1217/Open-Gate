@@ -3349,6 +3349,8 @@ namespace OpenGate.Server.Configuration
             Settings.Grep ??= new();
             Settings.WriteFile ??= new();
             Settings.MoveFile ??= new();
+            Settings.RunCommand ??= new();
+            Settings.DeleteFile ??= new();
             Settings.LegacyPathPermissions = null;
 
             if (Settings.Port is < 1 or > 65535)
@@ -3451,6 +3453,24 @@ namespace OpenGate.Server.Configuration
                 Limits.DefaultWriteContentBytes,
                 536_870_912,
                 nameof(LimitSettings.DefaultWriteContentBytes)
+            );
+            RequirePositive(
+                Limits.DefaultCommandTimeoutSeconds,
+                nameof(LimitSettings.DefaultCommandTimeoutSeconds)
+            );
+            RequireMaximum(
+                Limits.DefaultCommandTimeoutSeconds,
+                600,
+                nameof(LimitSettings.DefaultCommandTimeoutSeconds)
+            );
+            RequirePositive(
+                Limits.DefaultCommandMaxOutputCharacters,
+                nameof(LimitSettings.DefaultCommandMaxOutputCharacters)
+            );
+            RequireMaximum(
+                Limits.DefaultCommandMaxOutputCharacters,
+                8_000_000,
+                nameof(LimitSettings.DefaultCommandMaxOutputCharacters)
             );
         }
 
@@ -3801,6 +3821,25 @@ namespace OpenGate.Server.Configuration
                     AllowHiddenOrSystemFiles = false,
                     FollowLinks = false,
                 },
+                RunCommand = new RunCommandPermissionSettings
+                {
+                    AllowExecution = false,
+                    AllowShell = false,
+                    AllowNetworkPaths = false,
+                    BlockSensitiveFiles = true,
+                    AllowHiddenOrSystemFiles = false,
+                    FollowLinks = false,
+                },
+                DeleteFile = new DeleteFilePermissionSettings
+                {
+                    AllowRecycleBin = false,
+                    AllowPermanentDelete = false,
+                    AllowDirectoryDelete = false,
+                    AllowNetworkPaths = false,
+                    BlockSensitiveFiles = true,
+                    AllowHiddenOrSystemFiles = false,
+                    FollowLinks = false,
+                },
                 Tools = new ToolSettings
                 {
                     ReadPdf = false,
@@ -3816,6 +3855,8 @@ namespace OpenGate.Server.Configuration
                     Grep = false,
                     WriteFile = false,
                     MoveFile = false,
+                    RunCommand = false,
+                    DeleteFile = false,
                 },
             };
 

@@ -239,8 +239,14 @@ namespace OpenGate.Server.Security
         private static List<string> GetCompleteLinkPaths(string FullPath)
 
         {
-            List<string> Names = GetLinkNames(FullPath, out bool EnumerationComplete);
             int LinkCount = GetLinkCount(FullPath);
+
+            if (LinkCount == 1)
+            {
+                return [];
+            }
+
+            List<string> Names = GetLinkNames(FullPath, out bool EnumerationComplete);
 
             return LinkCount <= 0 || !EnumerationComplete || Names.Count != LinkCount ? throw Blocked() : Names;
 

@@ -935,6 +935,107 @@ namespace OpenGate
 
             }
 
+            static void ToggleRunCommandPermission(ServerSettings Settings, string OptionKey)
+
+            {
+                switch (OptionKey)
+
+                {
+                    case "1":
+                        Settings.RunCommand.AllowExecution =
+                            !Settings.RunCommand.AllowExecution;
+
+                        break;
+
+                    case "2":
+                        Settings.RunCommand.AllowShell = !Settings.RunCommand.AllowShell;
+
+                        break;
+
+                    case "3":
+                        Settings.RunCommand.AllowNetworkPaths =
+                            !Settings.RunCommand.AllowNetworkPaths;
+
+                        break;
+
+                    case "4":
+                        Settings.RunCommand.BlockSensitiveFiles =
+                            !Settings.RunCommand.BlockSensitiveFiles;
+
+                        break;
+
+                    case "5":
+                        Settings.RunCommand.AllowHiddenOrSystemFiles =
+                            !Settings.RunCommand.AllowHiddenOrSystemFiles;
+
+                        break;
+
+                    case "6":
+                        Settings.RunCommand.FollowLinks = !Settings.RunCommand.FollowLinks;
+
+                        break;
+
+                    default:
+                        break;
+
+                }
+
+            }
+
+            static void ToggleDeleteFilePermission(ServerSettings Settings, string OptionKey)
+
+            {
+                switch (OptionKey)
+
+                {
+                    case "1":
+                        Settings.DeleteFile.AllowRecycleBin =
+                            !Settings.DeleteFile.AllowRecycleBin;
+
+                        break;
+
+                    case "2":
+                        Settings.DeleteFile.AllowPermanentDelete =
+                            !Settings.DeleteFile.AllowPermanentDelete;
+
+                        break;
+
+                    case "3":
+                        Settings.DeleteFile.AllowDirectoryDelete =
+                            !Settings.DeleteFile.AllowDirectoryDelete;
+
+                        break;
+
+                    case "4":
+                        Settings.DeleteFile.AllowNetworkPaths =
+                            !Settings.DeleteFile.AllowNetworkPaths;
+
+                        break;
+
+                    case "5":
+                        Settings.DeleteFile.BlockSensitiveFiles =
+                            !Settings.DeleteFile.BlockSensitiveFiles;
+
+                        break;
+
+                    case "6":
+                        Settings.DeleteFile.AllowHiddenOrSystemFiles =
+                            !Settings.DeleteFile.AllowHiddenOrSystemFiles;
+
+                        break;
+
+                    case "7":
+                        Settings.DeleteFile.FollowLinks = !Settings.DeleteFile.FollowLinks;
+
+                        break;
+
+                    default:
+                        break;
+
+                }
+
+            }
+
             static void ToggleEditNotebookPermission(ServerSettings Settings, string OptionKey)
 
             {
@@ -1147,26 +1248,36 @@ namespace OpenGate
                         break;
 
                     case "9":
-                        Settings.Tools.EditSymbol = !Settings.Tools.EditSymbol;
+                        Settings.Tools.DeleteFile = !Settings.Tools.DeleteFile;
 
                         break;
 
                     case "10":
-                        Settings.Tools.EditNotebook = !Settings.Tools.EditNotebook;
+                        Settings.Tools.EditSymbol = !Settings.Tools.EditSymbol;
 
                         break;
 
                     case "11":
-                        Settings.Tools.ReadNotebook = !Settings.Tools.ReadNotebook;
+                        Settings.Tools.RunCommand = !Settings.Tools.RunCommand;
 
                         break;
 
                     case "12":
-                        Settings.Tools.ListDirectory = !Settings.Tools.ListDirectory;
+                        Settings.Tools.EditNotebook = !Settings.Tools.EditNotebook;
 
                         break;
 
                     case "13":
+                        Settings.Tools.ReadNotebook = !Settings.Tools.ReadNotebook;
+
+                        break;
+
+                    case "14":
+                        Settings.Tools.ListDirectory = !Settings.Tools.ListDirectory;
+
+                        break;
+
+                    case "15":
                         Settings.Tools.ReadStructured = !Settings.Tools.ReadStructured;
 
                         break;
@@ -1862,6 +1973,8 @@ namespace OpenGate
                                                 OpenGate.Tools.Grep.Tool.InvalidParameterFilter,
                                                 OpenGate.Tools.WriteFile.Tool.InvalidParameterFilter,
                                                 OpenGate.Tools.MoveFile.Tool.InvalidParameterFilter,
+                                                OpenGate.Tools.RunCommand.Tool.InvalidParameterFilter,
+                                                OpenGate.Tools.DeleteFile.Tool.InvalidParameterFilter,
                                             ],
                                         },
                                     };
@@ -2221,6 +2334,58 @@ namespace OpenGate
                             }
 
                         );
+                        McpServerTool RunCommandTool = McpServerTool.Create(
+                            typeof(OpenGate.Tools.RunCommand.Tool).GetMethod(
+                                nameof(OpenGate.Tools.RunCommand.Tool.Execute),
+                                BindingFlags.Public | BindingFlags.Static
+                            )!,
+                            new object(),
+                            new McpServerToolCreateOptions
+                            {
+                                SerializerOptions = CreateSerializerOptions(),
+                                Meta = new JsonObject
+                                {
+                                    ["securitySchemes"] = new JsonArray
+                                    {
+                                        new JsonObject
+                                        {
+                                            ["type"] = "oauth2",
+                                            ["scopes"] = new JsonArray
+                                            {
+                                                JsonValue.Create(Service.WriteScope),
+                                            },
+                                        },
+                                    },
+                                },
+                            }
+
+                        );
+                        McpServerTool DeleteFileTool = McpServerTool.Create(
+                            typeof(OpenGate.Tools.DeleteFile.Tool).GetMethod(
+                                nameof(OpenGate.Tools.DeleteFile.Tool.Execute),
+                                BindingFlags.Public | BindingFlags.Static
+                            )!,
+                            new object(),
+                            new McpServerToolCreateOptions
+                            {
+                                SerializerOptions = CreateSerializerOptions(),
+                                Meta = new JsonObject
+                                {
+                                    ["securitySchemes"] = new JsonArray
+                                    {
+                                        new JsonObject
+                                        {
+                                            ["type"] = "oauth2",
+                                            ["scopes"] = new JsonArray
+                                            {
+                                                JsonValue.Create(Service.WriteScope),
+                                            },
+                                        },
+                                    },
+                                },
+                            }
+
+                        );
                         _ = MCPBuilder.WithTools(
                             [
                                 ReadFileTool,
@@ -2236,6 +2401,8 @@ namespace OpenGate
                                 GrepTool,
                                 WriteFileTool,
                                 MoveFileTool,
+                                RunCommandTool,
+                                DeleteFileTool,
                             ]
                         );
                         _ = WebApplicationBuilder.Services.AddHttpContextAccessor();
@@ -2860,13 +3027,15 @@ namespace OpenGate
                         new Option("6", "Undo-Edit"),
                         new Option("7", "Read-Image"),
                         new Option("8", "Write-File"),
-                        new Option("9", "Edit-Symbol"),
-                        new Option("10", "Edit-Notebook"),
-                        new Option("11", "Read-Notebook"),
-                        new Option("12", "List-Directory"),
-                        new Option("13", "Read-Structured"),
-                        new Option("14", "Return to Menu"),
-                        new Option("15", "Exit"),
+                        new Option("9", "Delete-File"),
+                        new Option("10", "Edit-Symbol"),
+                        new Option("11", "Run-Command"),
+                        new Option("12", "Edit-Notebook"),
+                        new Option("13", "Read-Notebook"),
+                        new Option("14", "List-Directory"),
+                        new Option("15", "Read-Structured"),
+                        new Option("16", "Return to Menu"),
+                        new Option("17", "Exit"),
                     ];
                     string SelectedKey = Runner
                         .ShowMenu(
@@ -2921,30 +3090,40 @@ namespace OpenGate
                     else if (SelectedKey == "9")
 
                     {
-                        ConfigureEditSymbolPermissionSettings();
+                        ConfigureDeleteFilePermissionSettings();
                     }
                     else if (SelectedKey == "10")
 
                     {
-                        ConfigureEditNotebookPermissionSettings();
+                        ConfigureEditSymbolPermissionSettings();
                     }
                     else if (SelectedKey == "11")
 
                     {
-                        ConfigureReadNotebookPermissionSettings();
+                        ConfigureRunCommandPermissionSettings();
                     }
                     else if (SelectedKey == "12")
 
                     {
-                        ConfigureListDirectoryPermissionSettings();
+                        ConfigureEditNotebookPermissionSettings();
                     }
                     else if (SelectedKey == "13")
+
+                    {
+                        ConfigureReadNotebookPermissionSettings();
+                    }
+                    else if (SelectedKey == "14")
+
+                    {
+                        ConfigureListDirectoryPermissionSettings();
+                    }
+                    else if (SelectedKey == "15")
 
                     {
                         ConfigureReadStructuredPermissionSettings();
                     }
 
-                    else if (SelectedKey == "15")
+                    else if (SelectedKey == "17")
 
                     {
 
@@ -3993,6 +4172,84 @@ namespace OpenGate
 
             }
 
+            void ConfigureRunCommandPermissionSettings()
+
+            {
+
+                ConfigurePermissionPage(
+                    "Run-Command",
+                    Settings => [
+                        new(
+                            "1",
+                            $"Allow execution [{FormatOnOff(Settings.RunCommand.AllowExecution)}]"
+                        ),
+                        new(
+                            "2",
+                            $"Allow shell [{FormatOnOff(Settings.RunCommand.AllowShell)}]"
+                        ),
+                        new(
+                            "3",
+                            $"Allow network paths [{FormatOnOff(Settings.RunCommand.AllowNetworkPaths)}]"
+                        ),
+                        new(
+                            "4",
+                            $"Block sensitive files [{FormatOnOff(Settings.RunCommand.BlockSensitiveFiles)}]"
+                        ),
+                        new(
+                            "5",
+                            $"Allow hidden/system files [{FormatOnOff(Settings.RunCommand.AllowHiddenOrSystemFiles)}]"
+                        ),
+                        new(
+                            "6",
+                            $"Follow symlinks and junctions [{FormatOnOff(Settings.RunCommand.FollowLinks)}]"
+                        ),
+                    ],
+                    ToggleRunCommandPermission
+                );
+
+            }
+
+            void ConfigureDeleteFilePermissionSettings()
+
+            {
+
+                ConfigurePermissionPage(
+                    "Delete-File",
+                    Settings => [
+                        new(
+                            "1",
+                            $"Allow recycle bin [{FormatOnOff(Settings.DeleteFile.AllowRecycleBin)}]"
+                        ),
+                        new(
+                            "2",
+                            $"Allow permanent delete [{FormatOnOff(Settings.DeleteFile.AllowPermanentDelete)}]"
+                        ),
+                        new(
+                            "3",
+                            $"Allow directory delete [{FormatOnOff(Settings.DeleteFile.AllowDirectoryDelete)}]"
+                        ),
+                        new(
+                            "4",
+                            $"Allow network paths [{FormatOnOff(Settings.DeleteFile.AllowNetworkPaths)}]"
+                        ),
+                        new(
+                            "5",
+                            $"Block sensitive files [{FormatOnOff(Settings.DeleteFile.BlockSensitiveFiles)}]"
+                        ),
+                        new(
+                            "6",
+                            $"Allow hidden/system files [{FormatOnOff(Settings.DeleteFile.AllowHiddenOrSystemFiles)}]"
+                        ),
+                        new(
+                            "7",
+                            $"Follow symlinks and junctions [{FormatOnOff(Settings.DeleteFile.FollowLinks)}]"
+                        ),
+                    ],
+                    ToggleDeleteFilePermission
+                );
+
+            }
+
             void ConfigureEditNotebookPermissionSettings()
 
             {
@@ -4193,13 +4450,15 @@ namespace OpenGate
                                 new("6", $"Undo-Edit [{FormatOnOff(Tools.UndoEdit)}]"),
                                 new("7", $"Read-Image [{FormatOnOff(Tools.ReadImage)}]"),
                                 new("8", $"Write-File [{FormatOnOff(Tools.WriteFile)}]"),
-                                new("9", $"Edit-Symbol [{FormatOnOff(Tools.EditSymbol)}]"),
-                                new("10", $"Edit-Notebook [{FormatOnOff(Tools.EditNotebook)}]"),
-                                new("11", $"Read-Notebook [{FormatOnOff(Tools.ReadNotebook)}]"),
-                                new("12", $"List-Directory [{FormatOnOff(Tools.ListDirectory)}]"),
-                                new("13", $"Read-Structured [{FormatOnOff(Tools.ReadStructured)}]"),
-                                new("14", "Return to Menu"),
-                                new("15", "Exit"),
+                                new("9", $"Delete-File [{FormatOnOff(Tools.DeleteFile)}]"),
+                                new("10", $"Edit-Symbol [{FormatOnOff(Tools.EditSymbol)}]"),
+                                new("11", $"Run-Command [{FormatOnOff(Tools.RunCommand)}]"),
+                                new("12", $"Edit-Notebook [{FormatOnOff(Tools.EditNotebook)}]"),
+                                new("13", $"Read-Notebook [{FormatOnOff(Tools.ReadNotebook)}]"),
+                                new("14", $"List-Directory [{FormatOnOff(Tools.ListDirectory)}]"),
+                                new("15", $"Read-Structured [{FormatOnOff(Tools.ReadStructured)}]"),
+                                new("16", "Return to Menu"),
+                                new("17", "Exit"),
                             ];
 
                         },
@@ -4208,10 +4467,10 @@ namespace OpenGate
                             switch (Option.OptionKey)
 
                             {
-                                case "14":
+                                case "16":
                                     return false;
 
-                                case "15":
+                                case "17":
                                     ApplicationRunning = false;
 
                                     return false;
@@ -4229,6 +4488,8 @@ namespace OpenGate
                                 case "11":
                                 case "12":
                                 case "13":
+                                case "14":
+                                case "15":
                                     break;
 
                                 default:

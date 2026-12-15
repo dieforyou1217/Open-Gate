@@ -22,6 +22,8 @@ namespace OpenGate.Server.Configuration
         public GrepPermissionSettings Grep { get; set; } = new();
         public WriteFilePermissionSettings WriteFile { get; set; } = new();
         public MoveFilePermissionSettings MoveFile { get; set; } = new();
+        public RunCommandPermissionSettings RunCommand { get; set; } = new();
+        public DeleteFilePermissionSettings DeleteFile { get; set; } = new();
 
         [JsonPropertyName("PathPermissions")]
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

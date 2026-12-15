@@ -38,6 +38,7 @@ namespace OpenGate.Authentication
         internal const string GrantedScopeItemKey = "OpenGateGrantedScope";
         internal const string TrustedLoopbackItemKey = "OpenGateTrustedLoopback";
         internal const string OwnerSubject = "open-gate-owner";
+        internal const string FullAccessScope = ReadScope + " " + WriteScope;
         private readonly ConcurrentDictionary<string, PendingCode> Codes = new();
         private string? PendingScope;
         private static readonly Lock SigningKeyLock = new();
@@ -689,13 +690,36 @@ namespace OpenGate.Authentication
 
                 Allowed = Stored != null
                     ? Stored.Split(' ', StringSplitOptions.RemoveEmptyEntries)
-                    : [ReadScope, OpenIDScope];
+                    : [ReadScope, WriteScope, OpenIDScope];
 
             }
 
-            Allowed = [.. Allowed.Union([ReadScope, OpenIDScope])];
+            Allowed = [.. Allowed.Union([ReadScope, WriteScope, OpenIDScope])];
 
             return Requested.All(Scope => Allowed.Contains(Scope));
+
+        }
+
+        internal static string EnsureWriteScope(string? Requested)
+
+        {
+            string[] RequestedScopes = string.IsNullOrWhiteSpace(Requested)
+                ? []
+                : Requested.Split([' ', ','], StringSplitOptions.RemoveEmptyEntries);
+            List<string> Effective = [.. RequestedScopes];
+
+            foreach (string Required in new[] { ReadScope, WriteScope })
+
+            {
+                if (!Effective.Contains(Required, StringComparer.Ordinal))
+
+                {
+                    Effective.Add(Required);
+                }
+
+            }
+
+            return string.Join(" ", Effective);
 
         }
 

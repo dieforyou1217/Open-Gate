@@ -895,6 +895,8 @@ namespace OpenGate.Server.Security
                 || Stem.Equals("PRN", StringComparison.OrdinalIgnoreCase)
                 || Stem.Equals("AUX", StringComparison.OrdinalIgnoreCase)
                 || Stem.Equals("NUL", StringComparison.OrdinalIgnoreCase)
+                || Stem.Equals("CONIN$", StringComparison.OrdinalIgnoreCase)
+                || Stem.Equals("CONOUT$", StringComparison.OrdinalIgnoreCase)
                 || (
                     Stem.Length == 4
                     && (Stem.StartsWith("COM", StringComparison.OrdinalIgnoreCase)
