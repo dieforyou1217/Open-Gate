@@ -852,6 +852,89 @@ namespace OpenGate
 
             }
 
+            static void ToggleWriteFilePermission(ServerSettings Settings, string OptionKey)
+
+            {
+                switch (OptionKey)
+
+                {
+                    case "1":
+                        Settings.WriteFile.AllowOverwrite = !Settings.WriteFile.AllowOverwrite;
+
+                        break;
+
+                    case "2":
+                        Settings.WriteFile.AllowParentCreation =
+                            !Settings.WriteFile.AllowParentCreation;
+
+                        break;
+
+                    case "3":
+                        Settings.WriteFile.AllowNetworkPaths =
+                            !Settings.WriteFile.AllowNetworkPaths;
+
+                        break;
+
+                    case "4":
+                        Settings.WriteFile.BlockSensitiveFiles =
+                            !Settings.WriteFile.BlockSensitiveFiles;
+
+                        break;
+
+                    case "5":
+                        Settings.WriteFile.AllowHiddenOrSystemFiles =
+                            !Settings.WriteFile.AllowHiddenOrSystemFiles;
+
+                        break;
+
+                    case "6":
+                        Settings.WriteFile.FollowLinks = !Settings.WriteFile.FollowLinks;
+
+                        break;
+
+                    default:
+                        break;
+
+                }
+
+            }
+
+            static void ToggleMoveFilePermission(ServerSettings Settings, string OptionKey)
+
+            {
+                switch (OptionKey)
+
+                {
+                    case "1":
+                        Settings.MoveFile.AllowNetworkPaths =
+                            !Settings.MoveFile.AllowNetworkPaths;
+
+                        break;
+
+                    case "2":
+                        Settings.MoveFile.BlockSensitiveFiles =
+                            !Settings.MoveFile.BlockSensitiveFiles;
+
+                        break;
+
+                    case "3":
+                        Settings.MoveFile.AllowHiddenOrSystemFiles =
+                            !Settings.MoveFile.AllowHiddenOrSystemFiles;
+
+                        break;
+
+                    case "4":
+                        Settings.MoveFile.FollowLinks = !Settings.MoveFile.FollowLinks;
+
+                        break;
+
+                    default:
+                        break;
+
+                }
+
+            }
+
             static void ToggleEditNotebookPermission(ServerSettings Settings, string OptionKey)
 
             {
@@ -1034,46 +1117,56 @@ namespace OpenGate
                         break;
 
                     case "3":
-                        Settings.Tools.ReadFile = !Settings.Tools.ReadFile;
-
-                        break;
-
-                    case "4":
                         Settings.Tools.EditFile = !Settings.Tools.EditFile;
 
                         break;
 
+                    case "4":
+                        Settings.Tools.MoveFile = !Settings.Tools.MoveFile;
+
+                        break;
+
                     case "5":
-                        Settings.Tools.UndoEdit = !Settings.Tools.UndoEdit;
+                        Settings.Tools.ReadFile = !Settings.Tools.ReadFile;
 
                         break;
 
                     case "6":
-                        Settings.Tools.ReadImage = !Settings.Tools.ReadImage;
+                        Settings.Tools.UndoEdit = !Settings.Tools.UndoEdit;
 
                         break;
 
                     case "7":
-                        Settings.Tools.EditSymbol = !Settings.Tools.EditSymbol;
+                        Settings.Tools.ReadImage = !Settings.Tools.ReadImage;
 
                         break;
 
                     case "8":
-                        Settings.Tools.ReadNotebook = !Settings.Tools.ReadNotebook;
+                        Settings.Tools.WriteFile = !Settings.Tools.WriteFile;
 
                         break;
 
                     case "9":
-                        Settings.Tools.EditNotebook = !Settings.Tools.EditNotebook;
+                        Settings.Tools.EditSymbol = !Settings.Tools.EditSymbol;
 
                         break;
 
                     case "10":
-                        Settings.Tools.ListDirectory = !Settings.Tools.ListDirectory;
+                        Settings.Tools.EditNotebook = !Settings.Tools.EditNotebook;
 
                         break;
 
                     case "11":
+                        Settings.Tools.ReadNotebook = !Settings.Tools.ReadNotebook;
+
+                        break;
+
+                    case "12":
+                        Settings.Tools.ListDirectory = !Settings.Tools.ListDirectory;
+
+                        break;
+
+                    case "13":
                         Settings.Tools.ReadStructured = !Settings.Tools.ReadStructured;
 
                         break;
@@ -1767,6 +1860,8 @@ namespace OpenGate
                                                 OpenGate.Tools.EditSymbol.Tool.InvalidParameterFilter,
                                                 OpenGate.Tools.ListDirectory.Tool.InvalidParameterFilter,
                                                 OpenGate.Tools.Grep.Tool.InvalidParameterFilter,
+                                                OpenGate.Tools.WriteFile.Tool.InvalidParameterFilter,
+                                                OpenGate.Tools.MoveFile.Tool.InvalidParameterFilter,
                                             ],
                                         },
                                     };
@@ -2074,6 +2169,58 @@ namespace OpenGate
                             }
 
                         );
+                        McpServerTool WriteFileTool = McpServerTool.Create(
+                            typeof(OpenGate.Tools.WriteFile.Tool).GetMethod(
+                                nameof(OpenGate.Tools.WriteFile.Tool.Execute),
+                                BindingFlags.Public | BindingFlags.Static
+                            )!,
+                            new object(),
+                            new McpServerToolCreateOptions
+                            {
+                                SerializerOptions = CreateSerializerOptions(),
+                                Meta = new JsonObject
+                                {
+                                    ["securitySchemes"] = new JsonArray
+                                    {
+                                        new JsonObject
+                                        {
+                                            ["type"] = "oauth2",
+                                            ["scopes"] = new JsonArray
+                                            {
+                                                JsonValue.Create(Service.WriteScope),
+                                            },
+                                        },
+                                    },
+                                },
+                            }
+
+                        );
+                        McpServerTool MoveFileTool = McpServerTool.Create(
+                            typeof(OpenGate.Tools.MoveFile.Tool).GetMethod(
+                                nameof(OpenGate.Tools.MoveFile.Tool.Execute),
+                                BindingFlags.Public | BindingFlags.Static
+                            )!,
+                            new object(),
+                            new McpServerToolCreateOptions
+                            {
+                                SerializerOptions = CreateSerializerOptions(),
+                                Meta = new JsonObject
+                                {
+                                    ["securitySchemes"] = new JsonArray
+                                    {
+                                        new JsonObject
+                                        {
+                                            ["type"] = "oauth2",
+                                            ["scopes"] = new JsonArray
+                                            {
+                                                JsonValue.Create(Service.WriteScope),
+                                            },
+                                        },
+                                    },
+                                },
+                            }
+
+                        );
                         _ = MCPBuilder.WithTools(
                             [
                                 ReadFileTool,
@@ -2087,6 +2234,8 @@ namespace OpenGate
                                 EditSymbolTool,
                                 ListDirectoryTool,
                                 GrepTool,
+                                WriteFileTool,
+                                MoveFileTool,
                             ]
                         );
                         _ = WebApplicationBuilder.Services.AddHttpContextAccessor();
@@ -2705,17 +2854,19 @@ namespace OpenGate
                     [
                         new Option("1", "Grep"),
                         new Option("2", "Read-PDF"),
-                        new Option("3", ReadFileToolName),
-                        new Option("4", EditFileToolName),
-                        new Option("5", "Undo-Edit"),
-                        new Option("6", "Read-Image"),
-                        new Option("7", "Edit-Symbol"),
-                        new Option("8", "Read-Notebook"),
-                        new Option("9", "Edit-Notebook"),
-                        new Option("10", "List-Directory"),
-                        new Option("11", "Read-Structured"),
-                        new Option("12", "Return to Menu"),
-                        new Option("13", "Exit"),
+                        new Option("3", EditFileToolName),
+                        new Option("4", "Move-File"),
+                        new Option("5", ReadFileToolName),
+                        new Option("6", "Undo-Edit"),
+                        new Option("7", "Read-Image"),
+                        new Option("8", "Write-File"),
+                        new Option("9", "Edit-Symbol"),
+                        new Option("10", "Edit-Notebook"),
+                        new Option("11", "Read-Notebook"),
+                        new Option("12", "List-Directory"),
+                        new Option("13", "Read-Structured"),
+                        new Option("14", "Return to Menu"),
+                        new Option("15", "Exit"),
                     ];
                     string SelectedKey = Runner
                         .ShowMenu(
@@ -2740,50 +2891,60 @@ namespace OpenGate
                     else if (SelectedKey == "3")
 
                     {
-                        ConfigureReadFilePermissionSettings();
+                        ConfigureEditFilePermissionSettings();
                     }
                     else if (SelectedKey == "4")
 
                     {
-                        ConfigureEditFilePermissionSettings();
+                        ConfigureMoveFilePermissionSettings();
                     }
                     else if (SelectedKey == "5")
 
                     {
-                        ConfigureUndoEditPermissionSettings();
+                        ConfigureReadFilePermissionSettings();
                     }
                     else if (SelectedKey == "6")
 
                     {
-                        ConfigureReadImagePermissionSettings();
+                        ConfigureUndoEditPermissionSettings();
                     }
                     else if (SelectedKey == "7")
 
                     {
-                        ConfigureEditSymbolPermissionSettings();
+                        ConfigureReadImagePermissionSettings();
                     }
                     else if (SelectedKey == "8")
 
                     {
-                        ConfigureReadNotebookPermissionSettings();
+                        ConfigureWriteFilePermissionSettings();
                     }
                     else if (SelectedKey == "9")
 
                     {
-                        ConfigureEditNotebookPermissionSettings();
+                        ConfigureEditSymbolPermissionSettings();
                     }
                     else if (SelectedKey == "10")
 
                     {
-                        ConfigureListDirectoryPermissionSettings();
+                        ConfigureEditNotebookPermissionSettings();
                     }
                     else if (SelectedKey == "11")
+
+                    {
+                        ConfigureReadNotebookPermissionSettings();
+                    }
+                    else if (SelectedKey == "12")
+
+                    {
+                        ConfigureListDirectoryPermissionSettings();
+                    }
+                    else if (SelectedKey == "13")
 
                     {
                         ConfigureReadStructuredPermissionSettings();
                     }
 
-                    else if (SelectedKey == "13")
+                    else if (SelectedKey == "15")
 
                     {
 
@@ -3317,6 +3478,15 @@ namespace OpenGate
 
             {
                 SettingsLoadResult CurrentLoad = LoadSettingsDetailed();
+                Dictionary<string, string> DisplayToOriginal = new(StringComparer.Ordinal);
+
+                string BaseLabel(string Label)
+
+                {
+                    int Bracket = Label.IndexOf(" [", StringComparison.Ordinal);
+
+                    return Bracket >= 0 ? Label[..Bracket] : Label;
+                }
 
                 while (ApplicationRunning)
 
@@ -3365,9 +3535,23 @@ namespace OpenGate
 
                             {
 
-                                List<Option> Options = BuildOptions(LatestLoad.Settings!);
+                                List<Option> Options = [.. BuildOptions(LatestLoad.Settings!)
+                                    .OrderBy(Entry => BaseLabel(Entry.OptionLabel).Length)
+                                    .ThenBy(Entry => BaseLabel(Entry.OptionLabel), StringComparer.Ordinal)];
+                                List<Option> DisplayOptions = [];
+                                DisplayToOriginal.Clear();
 
-                                Options.Add(
+                                for (int Index = 0; Index < Options.Count; Index++)
+
+                                {
+                                    string DisplayKey = (Index + 1).ToString(
+                                        System.Globalization.CultureInfo.InvariantCulture
+                                    );
+                                    DisplayToOriginal[DisplayKey] = Options[Index].OptionKey;
+                                    DisplayOptions.Add(new(DisplayKey, Options[Index].OptionLabel));
+                                }
+
+                                DisplayOptions.Add(
                                     new(
                                         (ToggleCount + 1).ToString(
                                             System.Globalization.CultureInfo.InvariantCulture
@@ -3375,7 +3559,7 @@ namespace OpenGate
                                         "Back"
                                     )
                                 );
-                                Options.Add(
+                                DisplayOptions.Add(
                                     new(
                                         (ToggleCount + 2).ToString(
                                             System.Globalization.CultureInfo.InvariantCulture
@@ -3384,7 +3568,7 @@ namespace OpenGate
                                     )
                                 );
 
-                                return Options;
+                                return DisplayOptions;
 
                             }
 
@@ -3423,9 +3607,15 @@ namespace OpenGate
                             }
 
                             SaveMark = App.Mark();
-
+                            string OriginalKey =
+                                DisplayToOriginal.TryGetValue(
+                                    Option.OptionKey,
+                                    out string? MappedKey
+                                )
+                                    ? MappedKey
+                                    : Option.OptionKey;
                             SettingsUpdateResult UpdateResult = SettingsLoader.UpdateSettings(
-                                LatestSettings => TogglePermission(LatestSettings, Option.OptionKey)
+                                LatestSettings => TogglePermission(LatestSettings, OriginalKey)
                             );
 
                             if (
@@ -3737,6 +3927,72 @@ namespace OpenGate
 
             }
 
+            void ConfigureWriteFilePermissionSettings()
+
+            {
+
+                ConfigurePermissionPage(
+                    "Write-File",
+                    Settings => [
+                        new(
+                            "1",
+                            $"Allow overwriting existing files [{FormatOnOff(Settings.WriteFile.AllowOverwrite)}]"
+                        ),
+                        new(
+                            "2",
+                            $"Allow creating parent directories [{FormatOnOff(Settings.WriteFile.AllowParentCreation)}]"
+                        ),
+                        new(
+                            "3",
+                            $"Allow network paths [{FormatOnOff(Settings.WriteFile.AllowNetworkPaths)}]"
+                        ),
+                        new(
+                            "4",
+                            $"Block sensitive files [{FormatOnOff(Settings.WriteFile.BlockSensitiveFiles)}]"
+                        ),
+                        new(
+                            "5",
+                            $"Allow hidden/system files [{FormatOnOff(Settings.WriteFile.AllowHiddenOrSystemFiles)}]"
+                        ),
+                        new(
+                            "6",
+                            $"Follow symlinks and junctions [{FormatOnOff(Settings.WriteFile.FollowLinks)}]"
+                        ),
+                    ],
+                    ToggleWriteFilePermission
+                );
+
+            }
+
+            void ConfigureMoveFilePermissionSettings()
+
+            {
+
+                ConfigurePermissionPage(
+                    "Move-File",
+                    Settings => [
+                        new(
+                            "1",
+                            $"Allow network paths [{FormatOnOff(Settings.MoveFile.AllowNetworkPaths)}]"
+                        ),
+                        new(
+                            "2",
+                            $"Block sensitive files [{FormatOnOff(Settings.MoveFile.BlockSensitiveFiles)}]"
+                        ),
+                        new(
+                            "3",
+                            $"Allow hidden/system files [{FormatOnOff(Settings.MoveFile.AllowHiddenOrSystemFiles)}]"
+                        ),
+                        new(
+                            "4",
+                            $"Follow symlinks and junctions [{FormatOnOff(Settings.MoveFile.FollowLinks)}]"
+                        ),
+                    ],
+                    ToggleMoveFilePermission
+                );
+
+            }
+
             void ConfigureEditNotebookPermissionSettings()
 
             {
@@ -3931,17 +4187,19 @@ namespace OpenGate
                             [
                                 new("1", $"Grep [{FormatOnOff(Tools.Grep)}]"),
                                 new("2", $"Read-PDF [{FormatOnOff(Tools.ReadPdf)}]"),
-                                new("3", $"{ReadFileToolName} [{FormatOnOff(Tools.ReadFile)}]"),
-                                new("4", $"{EditFileToolName} [{FormatOnOff(Tools.EditFile)}]"),
-                                new("5", $"Undo-Edit [{FormatOnOff(Tools.UndoEdit)}]"),
-                                new("6", $"Read-Image [{FormatOnOff(Tools.ReadImage)}]"),
-                                new("7", $"Edit-Symbol [{FormatOnOff(Tools.EditSymbol)}]"),
-                                new("8", $"Read-Notebook [{FormatOnOff(Tools.ReadNotebook)}]"),
-                                new("9", $"Edit-Notebook [{FormatOnOff(Tools.EditNotebook)}]"),
-                                new("10", $"List-Directory [{FormatOnOff(Tools.ListDirectory)}]"),
-                                new("11", $"Read-Structured [{FormatOnOff(Tools.ReadStructured)}]"),
-                                new("12", "Return to Menu"),
-                                new("13", "Exit"),
+                                new("3", $"{EditFileToolName} [{FormatOnOff(Tools.EditFile)}]"),
+                                new("4", $"Move-File [{FormatOnOff(Tools.MoveFile)}]"),
+                                new("5", $"{ReadFileToolName} [{FormatOnOff(Tools.ReadFile)}]"),
+                                new("6", $"Undo-Edit [{FormatOnOff(Tools.UndoEdit)}]"),
+                                new("7", $"Read-Image [{FormatOnOff(Tools.ReadImage)}]"),
+                                new("8", $"Write-File [{FormatOnOff(Tools.WriteFile)}]"),
+                                new("9", $"Edit-Symbol [{FormatOnOff(Tools.EditSymbol)}]"),
+                                new("10", $"Edit-Notebook [{FormatOnOff(Tools.EditNotebook)}]"),
+                                new("11", $"Read-Notebook [{FormatOnOff(Tools.ReadNotebook)}]"),
+                                new("12", $"List-Directory [{FormatOnOff(Tools.ListDirectory)}]"),
+                                new("13", $"Read-Structured [{FormatOnOff(Tools.ReadStructured)}]"),
+                                new("14", "Return to Menu"),
+                                new("15", "Exit"),
                             ];
 
                         },
@@ -3950,10 +4208,10 @@ namespace OpenGate
                             switch (Option.OptionKey)
 
                             {
-                                case "12":
+                                case "14":
                                     return false;
 
-                                case "13":
+                                case "15":
                                     ApplicationRunning = false;
 
                                     return false;
@@ -3969,6 +4227,8 @@ namespace OpenGate
                                 case "9":
                                 case "10":
                                 case "11":
+                                case "12":
+                                case "13":
                                     break;
 
                                 default:

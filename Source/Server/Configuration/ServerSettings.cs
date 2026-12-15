@@ -20,6 +20,8 @@ namespace OpenGate.Server.Configuration
         public ReadStructuredPermissionSettings ReadStructured { get; set; } = new();
         public ListDirectoryPermissionSettings ListDirectory { get; set; } = new();
         public GrepPermissionSettings Grep { get; set; } = new();
+        public WriteFilePermissionSettings WriteFile { get; set; } = new();
+        public MoveFilePermissionSettings MoveFile { get; set; } = new();
 
         [JsonPropertyName("PathPermissions")]
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

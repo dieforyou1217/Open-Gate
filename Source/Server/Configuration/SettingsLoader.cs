@@ -3347,6 +3347,8 @@ namespace OpenGate.Server.Configuration
             Settings.UndoEdit ??= new();
             Settings.ListDirectory ??= new();
             Settings.Grep ??= new();
+            Settings.WriteFile ??= new();
+            Settings.MoveFile ??= new();
             Settings.LegacyPathPermissions = null;
 
             if (Settings.Port is < 1 or > 65535)
@@ -3440,6 +3442,15 @@ namespace OpenGate.Server.Configuration
                 Limits.DefaultGrepMaxScanBytes,
                 536_870_912,
                 nameof(LimitSettings.DefaultGrepMaxScanBytes)
+            );
+            RequirePositive(
+                Limits.DefaultWriteContentBytes,
+                nameof(LimitSettings.DefaultWriteContentBytes)
+            );
+            RequireMaximum(
+                Limits.DefaultWriteContentBytes,
+                536_870_912,
+                nameof(LimitSettings.DefaultWriteContentBytes)
             );
         }
 
@@ -3774,6 +3785,22 @@ namespace OpenGate.Server.Configuration
                     AllowHiddenOrSystemFiles = false,
                     FollowLinks = false,
                 },
+                WriteFile = new WriteFilePermissionSettings
+                {
+                    AllowOverwrite = false,
+                    AllowParentCreation = false,
+                    AllowNetworkPaths = false,
+                    BlockSensitiveFiles = true,
+                    AllowHiddenOrSystemFiles = false,
+                    FollowLinks = false,
+                },
+                MoveFile = new MoveFilePermissionSettings
+                {
+                    AllowNetworkPaths = false,
+                    BlockSensitiveFiles = true,
+                    AllowHiddenOrSystemFiles = false,
+                    FollowLinks = false,
+                },
                 Tools = new ToolSettings
                 {
                     ReadPdf = false,
@@ -3787,6 +3814,8 @@ namespace OpenGate.Server.Configuration
                     ReadStructured = false,
                     ListDirectory = false,
                     Grep = false,
+                    WriteFile = false,
+                    MoveFile = false,
                 },
             };
 

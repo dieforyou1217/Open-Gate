@@ -196,6 +196,31 @@ namespace OpenGate
                 ("StartFile", "Start File", null),
                 ("StartByte", "Start Byte", null),
             ],
+            ["Write-File"] =
+            [
+                ("Path", "Path", null),
+                ("Content", "Content", null),
+                ("DryRun", "Dry Run", null),
+                ("Overwrite", "Overwrite", null),
+                ("CreateParentDirectories", "Create Parents", null),
+                ("ExpectedOriginalSHA256", "Expected SHA-256", null),
+                ("PreviewToken", "Preview Token", null),
+                ("Encoding", "Encoding", null),
+                ("NewlineMode", "New Line", null),
+                ("IncludeMetadata", "Metadata", null),
+                ("IncludePreview", "Preview", null),
+                ("MaxOutputCharacters", "Max Output", null),
+            ],
+            ["Move-File"] =
+            [
+                ("SourcePath", "Source", null),
+                ("DestinationPath", "Destination", null),
+                ("DryRun", "Dry Run", null),
+                ("CreateParentDirectories", "Create Parents", null),
+                ("ExpectedSourceSHA256", "Expected SHA-256", null),
+                ("PreviewToken", "Preview Token", null),
+                ("IncludeMetadata", "Metadata", null),
+            ],
         };
 
         internal static readonly McpRequestFilter<CallToolRequestParams, CallToolResult> ToolCallFilter =
@@ -415,6 +440,8 @@ namespace OpenGate
                 AddField("MatchesFound", "Matches");
                 AddField("FilesSearched", "Files searched");
                 AddField("FilesWithMatches", "Matched files");
+                AddField("BytesWritten", "Bytes written");
+                AddField("BytesMoved", "Bytes moved");
 
                 if (
                     Structured.TryGetProperty("Truncated", out JsonElement TruncatedValue)
@@ -595,6 +622,13 @@ namespace OpenGate
         private static string FormatStringValue(string Key, string Value)
 
         {
+            if (Value.Length > 400)
+            {
+
+                return Value[..400] + "… (" + Value.Length + " chars)";
+
+            }
+
             if (Key is "Path" or "FromPath" or "ToPath")
 
             {

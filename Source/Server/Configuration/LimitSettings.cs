@@ -29,6 +29,7 @@ namespace OpenGate.Server.Configuration
         public int DefaultGrepMatches { get; set; } = 200;
         public int DefaultGrepFiles { get; set; } = 200;
         public int DefaultGrepMaxScanBytes { get; set; } = 16 * 1024 * 1024;
+        public int DefaultWriteContentBytes { get; set; } = 4 * 1024 * 1024;
     }
 
     internal sealed class ToolSettings
@@ -45,6 +46,8 @@ namespace OpenGate.Server.Configuration
         public bool ReadStructured { get; set; } = true;
         public bool ListDirectory { get; set; } = true;
         public bool Grep { get; set; } = true;
+        public bool WriteFile { get; set; }
+        public bool MoveFile { get; set; }
     }
 
     internal sealed class ReadFilePermissionSettings : IPathPermissionSettings
@@ -182,6 +185,26 @@ namespace OpenGate.Server.Configuration
         public bool AllowRegex { get; set; } = true;
         public bool AllowMultiline { get; set; } = true;
         public bool AllowContext { get; set; } = true;
+        public bool AllowNetworkPaths { get; set; } = true;
+        public bool BlockSensitiveFiles { get; set; } = true;
+        public bool AllowHiddenOrSystemFiles { get; set; } = true;
+        public bool FollowLinks { get; set; } = true;
+    }
+
+    internal sealed class WriteFilePermissionSettings : IPathPermissionSettings
+
+    {
+        public bool AllowOverwrite { get; set; } = true;
+        public bool AllowParentCreation { get; set; } = true;
+        public bool AllowNetworkPaths { get; set; } = true;
+        public bool BlockSensitiveFiles { get; set; } = true;
+        public bool AllowHiddenOrSystemFiles { get; set; } = true;
+        public bool FollowLinks { get; set; } = true;
+    }
+
+    internal sealed class MoveFilePermissionSettings : IPathPermissionSettings
+
+    {
         public bool AllowNetworkPaths { get; set; } = true;
         public bool BlockSensitiveFiles { get; set; } = true;
         public bool AllowHiddenOrSystemFiles { get; set; } = true;

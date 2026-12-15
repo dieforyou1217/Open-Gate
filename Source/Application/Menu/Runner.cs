@@ -1502,6 +1502,7 @@ namespace OpenGate.Menu
                     "Read-Image" or "Read-PDF" or "Read-Notebook" => ConsoleColor.DarkGray,
                     "Read-Structured" or "Edit-Notebook" or "Edit-Symbol" => ConsoleColor.DarkGray,
                     "List-Directory" or "Grep" => ConsoleColor.DarkGray,
+                    "Write-File" or "Move-File" => ConsoleColor.DarkGray,
                     _ => null,
                 };
 
