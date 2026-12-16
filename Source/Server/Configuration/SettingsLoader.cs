@@ -3354,6 +3354,7 @@ namespace OpenGate.Server.Configuration
             Settings.ManageProcess ??= new();
             Settings.TakeScreenshot ??= new();
             Settings.SendInput ??= new();
+            Settings.CreateDirectory ??= new();
             Settings.LegacyPathPermissions = null;
 
             if (Settings.Port is < 1 or > 65535)
@@ -3901,6 +3902,14 @@ namespace OpenGate.Server.Configuration
                     AllowKeyPresses = false,
                     AllowMouse = false,
                 },
+                CreateDirectory = new CreateDirectoryPermissionSettings
+                {
+                    AllowParentCreation = false,
+                    AllowNetworkPaths = false,
+                    BlockSensitiveFiles = true,
+                    AllowHiddenOrSystemFiles = false,
+                    FollowLinks = false,
+                },
                 Tools = new ToolSettings
                 {
                     ReadPdf = false,
@@ -3921,6 +3930,7 @@ namespace OpenGate.Server.Configuration
                     ManageProcess = false,
                     TakeScreenshot = false,
                     SendInput = false,
+                    CreateDirectory = false,
                 },
             };
 

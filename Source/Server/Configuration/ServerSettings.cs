@@ -27,6 +27,7 @@ namespace OpenGate.Server.Configuration
         public ManageProcessPermissionSettings ManageProcess { get; set; } = new();
         public ScreenshotPermissionSettings TakeScreenshot { get; set; } = new();
         public SendInputPermissionSettings SendInput { get; set; } = new();
+        public CreateDirectoryPermissionSettings CreateDirectory { get; set; } = new();
 
         [JsonPropertyName("PathPermissions")]
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

@@ -35,6 +35,19 @@ namespace OpenGate.Tools.ReadFile
             string Mode = NormalizeValue(Request.Mode, "Text");
 
             ValidateMode(Mode);
+
+            if (Mode == "Multiple")
+
+            {
+                if (!Permissions.AllowTextMode)
+
+                {
+                    throw new InvalidOperationException("Text mode is disabled by local permissions.");
+                }
+
+                return Multiple(Request, Limits, Settings);
+            }
+
             ValidateCommonRequest(Request, Mode);
 
             if (Mode == "Text" && !Permissions.AllowTextMode)
@@ -340,6 +353,121 @@ namespace OpenGate.Tools.ReadFile
 
             return Result;
 
+        }
+
+        private const int AbsoluteMaxBatchFiles = 100;
+
+        private static Result Multiple(Request Request, LimitSettings Limits, ServerSettings Settings)
+
+        {
+            List<string> Paths = Request.Paths ?? [];
+
+            if (Paths.Count == 0)
+
+            {
+                throw new InvalidOperationException(
+                    "Multiple mode requires at least one path in Paths."
+                );
+            }
+
+            if (Paths.Count > AbsoluteMaxBatchFiles)
+
+            {
+                throw new InvalidOperationException(
+                    $"Multiple mode reads at most {AbsoluteMaxBatchFiles} files per call."
+                );
+            }
+
+            int TotalBudget = Request.MaxOutputCharacters ?? Limits.DefaultMaxOutputCharacters;
+
+            if (TotalBudget is <= 0 or > AbsoluteMaxOutputCharacters)
+
+            {
+                throw new InvalidOperationException(
+                    $"MaxOutputCharacters must be between 1 and {AbsoluteMaxOutputCharacters}."
+                );
+            }
+
+            int LineCount = Request.LineCount ?? Limits.DefaultLineCount;
+            List<FileReadEntry> Entries = [];
+            int RemainingBudget = TotalBudget;
+            int Index = 0;
+
+            foreach (string Candidate in Paths)
+
+            {
+                int RemainingFiles = Paths.Count - Index;
+                int Share = Math.Max(1, RemainingBudget / RemainingFiles);
+
+                Index++;
+
+                try
+
+                {
+                    Result Single = Execute(
+                        new Request
+                        {
+                            Path = Candidate,
+                            Mode = "Text",
+                            LineCount = LineCount,
+                            Encoding = Request.Encoding,
+                            DecodingErrors = Request.DecodingErrors,
+                            ContentFormat = Request.ContentFormat,
+                            NewlineMode = Request.NewlineMode,
+                            IncludeMetadata = false,
+                            MaxOutputCharacters = Share,
+                        },
+                        Settings
+                    );
+                    string Text = Single.Content ?? string.Empty;
+
+                    RemainingBudget = Math.Max(0, RemainingBudget - Text.Length);
+                    Entries.Add(
+                        new FileReadEntry
+                        {
+                            Path = Single.Path,
+                            Status = Single.Truncated ? "Truncated" : "Ok",
+                            Content = Text,
+                            Characters = Text.Length,
+                            StartLine = Single.StartLine,
+                            EndLine = Single.EndLine,
+                            Truncated = Single.Truncated,
+                        }
+                    );
+                }
+                catch (Exception ExceptionObject)
+
+                {
+                    (string Category, string Message) = ClassifyError(ExceptionObject);
+
+                    Entries.Add(
+                        new FileReadEntry
+                        {
+                            Path = Candidate,
+                            Status = "Failed",
+                            Error = Message,
+                            Category = Category,
+                        }
+                    );
+                }
+            }
+
+            int FilesRead = Entries.Count(Entry => Entry.Status != "Failed");
+            int FilesFailed = Entries.Count(Entry => Entry.Status == "Failed");
+
+            return new Result
+            {
+                Mode = "Multiple",
+                Files = Entries,
+                FilesRead = FilesRead,
+                FilesFailed = FilesFailed,
+                TotalCharacters = TotalBudget - RemainingBudget,
+                Truncated = Entries.Any(Entry => Entry.Truncated),
+                Content =
+                    $"Read {FilesRead} of {Paths.Count} file(s)"
+                    + (FilesFailed > 0 ? $"; {FilesFailed} failed" : string.Empty)
+                    + ".",
+            };
         }
 
         private sealed class ResponseSerializationException(Exception Inner)
@@ -2239,7 +2367,7 @@ namespace OpenGate.Tools.ReadFile
             bool Flag = Mode switch
 
             {
-                "Text" or "Lines" or "Tail" or "Bytes" or "Search" or "Metadata" => true,
+                "Text" or "Lines" or "Tail" or "Bytes" or "Search" or "Metadata" or "Multiple" => true,
                 _ => false,
             };
 
@@ -2247,7 +2375,7 @@ namespace OpenGate.Tools.ReadFile
 
             {
                 throw new InvalidOperationException(
-                    "Mode must be one of: Text, Lines, Tail, Bytes, Search, Metadata."
+                    "Mode must be one of: Text, Lines, Tail, Bytes, Search, Metadata, Multiple."
                 );
 
             }

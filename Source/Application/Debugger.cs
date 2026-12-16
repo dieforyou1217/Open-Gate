@@ -59,6 +59,7 @@ namespace OpenGate
                 ("IncludeSHA256", "SHA-256", null),
                 ("MaxOutputCharacters", "Max Output", null),
                 ("Path", "Path", null),
+                ("Paths", "Paths", null),
             ],
             ["Edit-File"] =
             [
@@ -291,6 +292,13 @@ namespace OpenGate
                 ("DelayMilliseconds", "Delay", null),
                 ("DryRun", "Dry Run", null),
                 ("PreviewToken", "Preview Token", null),
+            ],
+            ["Create-Directory"] =
+            [
+                ("Path", "Path", null),
+                ("DryRun", "Dry Run", null),
+                ("CreateParents", "Parents", null),
+                ("IncludeMetadata", "Metadata", null),
             ],
         };
 
@@ -528,6 +536,12 @@ namespace OpenGate
                 AddField("CharactersSent", "Characters");
                 AddField("KeysSent", "Keys");
                 AddField("ClicksSent", "Clicks");
+                AddField("FilesRead", "Files read");
+                AddField("FilesFailed", "File failures");
+                AddField("TotalCharacters", "Characters");
+                AddField("Created", "Created");
+                AddField("ExistedBefore", "Existed");
+                AddField("CreatedParents", "Parents created");
 
                 if (
                     Structured.TryGetProperty("Truncated", out JsonElement TruncatedValue)
@@ -777,6 +791,18 @@ namespace OpenGate
             {
                 Length--;
 
+            }
+
+            if (Length > 1)
+
+            {
+                int LastSpace = Text.LastIndexOf(' ', Length - 1);
+
+                if (LastSpace > Length / 2)
+
+                {
+                    Length = LastSpace;
+                }
             }
 
             return Text[..Length] + '…';

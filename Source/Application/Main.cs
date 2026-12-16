@@ -1153,6 +1153,49 @@ namespace OpenGate
 
             }
 
+            static void ToggleCreateDirectoryPermission(ServerSettings Settings, string OptionKey)
+
+            {
+                switch (OptionKey)
+
+                {
+                    case "1":
+                        Settings.CreateDirectory.AllowParentCreation =
+                            !Settings.CreateDirectory.AllowParentCreation;
+
+                        break;
+
+                    case "2":
+                        Settings.CreateDirectory.AllowNetworkPaths =
+                            !Settings.CreateDirectory.AllowNetworkPaths;
+
+                        break;
+
+                    case "3":
+                        Settings.CreateDirectory.BlockSensitiveFiles =
+                            !Settings.CreateDirectory.BlockSensitiveFiles;
+
+                        break;
+
+                    case "4":
+                        Settings.CreateDirectory.AllowHiddenOrSystemFiles =
+                            !Settings.CreateDirectory.AllowHiddenOrSystemFiles;
+
+                        break;
+
+                    case "5":
+                        Settings.CreateDirectory.FollowLinks =
+                            !Settings.CreateDirectory.FollowLinks;
+
+                        break;
+
+                    default:
+                        break;
+
+                }
+
+            }
+
             static void ToggleEditNotebookPermission(ServerSettings Settings, string OptionKey)
 
             {
@@ -1411,6 +1454,11 @@ namespace OpenGate
 
                     case "18":
                         Settings.Tools.TakeScreenshot = !Settings.Tools.TakeScreenshot;
+
+                        break;
+
+                    case "19":
+                        Settings.Tools.CreateDirectory = !Settings.Tools.CreateDirectory;
 
                         break;
 
@@ -2110,6 +2158,7 @@ namespace OpenGate
                                                 OpenGate.Tools.ManageProcess.Tool.InvalidParameterFilter,
                                                 OpenGate.Tools.Screenshot.Tool.InvalidParameterFilter,
                                                 OpenGate.Tools.SendInput.Tool.InvalidParameterFilter,
+                                                OpenGate.Tools.CreateDirectory.Tool.InvalidParameterFilter,
                                             ],
                                         },
                                     };
@@ -2599,6 +2648,32 @@ namespace OpenGate
                             }
 
                         );
+                        McpServerTool CreateDirectoryTool = McpServerTool.Create(
+                            typeof(OpenGate.Tools.CreateDirectory.Tool).GetMethod(
+                                nameof(OpenGate.Tools.CreateDirectory.Tool.Execute),
+                                BindingFlags.Public | BindingFlags.Static
+                            )!,
+                            new object(),
+                            new McpServerToolCreateOptions
+                            {
+                                SerializerOptions = CreateSerializerOptions(),
+                                Meta = new JsonObject
+                                {
+                                    ["securitySchemes"] = new JsonArray
+                                    {
+                                        new JsonObject
+                                        {
+                                            ["type"] = "oauth2",
+                                            ["scopes"] = new JsonArray
+                                            {
+                                                JsonValue.Create(Service.WriteScope),
+                                            },
+                                        },
+                                    },
+                                },
+                            }
+
+                        );
                         _ = MCPBuilder.WithTools(
                             [
                                 ReadFileTool,
@@ -2619,6 +2694,7 @@ namespace OpenGate
                                 ManageProcessTool,
                                 TakeScreenshotTool,
                                 SendInputTool,
+                                CreateDirectoryTool,
                             ]
                         );
                         _ = WebApplicationBuilder.Services.AddHttpContextAccessor();
@@ -3253,8 +3329,9 @@ namespace OpenGate
                         new Option("16", "Manage-Process"),
                         new Option("17", "Read-Structured"),
                         new Option("18", "Take-Screenshot"),
-                        new Option("19", "Return to Menu"),
-                        new Option("20", "Exit"),
+                        new Option("19", "Create-Directory"),
+                        new Option("20", "Return to Menu"),
+                        new Option("21", "Exit"),
                     ];
                     string SelectedKey = Runner
                         .ShowMenu(
@@ -3356,8 +3433,13 @@ namespace OpenGate
                     {
                         ConfigureTakeScreenshotPermissionSettings();
                     }
+                    else if (SelectedKey == "19")
 
-                    else if (SelectedKey == "20")
+                    {
+                        ConfigureCreateDirectoryPermissionSettings();
+                    }
+
+                    else if (SelectedKey == "21")
 
                     {
 
@@ -4575,6 +4657,39 @@ namespace OpenGate
 
             }
 
+            void ConfigureCreateDirectoryPermissionSettings()
+
+            {
+
+                ConfigurePermissionPage(
+                    "Create-Directory",
+                    Settings => [
+                        new(
+                            "1",
+                            $"Allow parent creation [{FormatOnOff(Settings.CreateDirectory.AllowParentCreation)}]"
+                        ),
+                        new(
+                            "2",
+                            $"Allow network paths [{FormatOnOff(Settings.CreateDirectory.AllowNetworkPaths)}]"
+                        ),
+                        new(
+                            "3",
+                            $"Block sensitive files [{FormatOnOff(Settings.CreateDirectory.BlockSensitiveFiles)}]"
+                        ),
+                        new(
+                            "4",
+                            $"Allow hidden/system files [{FormatOnOff(Settings.CreateDirectory.AllowHiddenOrSystemFiles)}]"
+                        ),
+                        new(
+                            "5",
+                            $"Follow symlinks and junctions [{FormatOnOff(Settings.CreateDirectory.FollowLinks)}]"
+                        ),
+                    ],
+                    ToggleCreateDirectoryPermission
+                );
+
+            }
+
             void ConfigureEditNotebookPermissionSettings()
 
             {
@@ -4785,8 +4900,9 @@ namespace OpenGate
                                 new("16", $"Manage-Process [{FormatOnOff(Tools.ManageProcess)}]"),
                                 new("17", $"Read-Structured [{FormatOnOff(Tools.ReadStructured)}]"),
                                 new("18", $"Take-Screenshot [{FormatOnOff(Tools.TakeScreenshot)}]"),
-                                new("19", "Return to Menu"),
-                                new("20", "Exit"),
+                                new("19", $"Create-Directory [{FormatOnOff(Tools.CreateDirectory)}]"),
+                                new("20", "Return to Menu"),
+                                new("21", "Exit"),
                             ];
 
                         },
@@ -4795,10 +4911,10 @@ namespace OpenGate
                             switch (Option.OptionKey)
 
                             {
-                                case "19":
+                                case "20":
                                     return false;
 
-                                case "20":
+                                case "21":
                                     ApplicationRunning = false;
 
                                     return false;
@@ -4821,6 +4937,7 @@ namespace OpenGate
                                 case "16":
                                 case "17":
                                 case "18":
+                                case "19":
                                     break;
 
                                 default:

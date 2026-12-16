@@ -59,6 +59,7 @@ namespace OpenGate.Server.Configuration
         public bool ManageProcess { get; set; }
         public bool TakeScreenshot { get; set; }
         public bool SendInput { get; set; }
+        public bool CreateDirectory { get; set; }
     }
 
     internal sealed class ReadFilePermissionSettings : IPathPermissionSettings
@@ -271,6 +272,16 @@ namespace OpenGate.Server.Configuration
         public bool AllowTyping { get; set; } = true;
         public bool AllowKeyPresses { get; set; } = true;
         public bool AllowMouse { get; set; } = true;
+    }
+
+    internal sealed class CreateDirectoryPermissionSettings : IPathPermissionSettings
+
+    {
+        public bool AllowParentCreation { get; set; } = true;
+        public bool AllowNetworkPaths { get; set; } = true;
+        public bool BlockSensitiveFiles { get; set; } = true;
+        public bool AllowHiddenOrSystemFiles { get; set; } = true;
+        public bool FollowLinks { get; set; } = true;
     }
 
 }

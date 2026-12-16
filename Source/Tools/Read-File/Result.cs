@@ -87,7 +87,50 @@ namespace OpenGate.Tools.ReadFile
         public bool? IsReadOnly { get; set; }
         [Description("Returned file content, or a short status message in Metadata mode.")]
         public string Content { get; set; } = string.Empty;
+
+        [Description("Per-file results in Multiple mode, in the order the paths were given.")]
+        public List<FileReadEntry> Files { get; set; } = [];
+
+        [Description("Files read successfully in Multiple mode.")]
+        public int FilesRead { get; set; }
+
+        [Description("Files that could not be read in Multiple mode.")]
+        public int FilesFailed { get; set; }
+
+        [Description("Characters returned across all files in Multiple mode.")]
+        public int TotalCharacters { get; set; }
         internal List<int>? MatchLineIndexes { get; set; }
+    }
+
+    internal sealed class FileReadEntry
+
+    {
+        [Description("Full path of the file.")]
+        public string Path { get; set; } = string.Empty;
+
+        [Description("Ok, Truncated, or Failed.")]
+        public string Status { get; set; } = string.Empty;
+
+        [Description("Content returned for this file.")]
+        public string Content { get; set; } = string.Empty;
+
+        [Description("Characters returned for this file.")]
+        public int Characters { get; set; }
+
+        [Description("First line returned (1-based), when the file is line-based.")]
+        public int? StartLine { get; set; }
+
+        [Description("Last line returned (1-based), when the file is line-based.")]
+        public int? EndLine { get; set; }
+
+        [Description("Whether this file's content was cut short by the shared budget.")]
+        public bool Truncated { get; set; }
+
+        [Description("Error message when the file could not be read.")]
+        public string? Error { get; set; }
+
+        [Description("Error category when the file could not be read.")]
+        public string? Category { get; set; }
     }
 
 }

@@ -5,6 +5,7 @@ namespace OpenGate.Tools.ReadFile
 
     {
         public string Path { get; set; } = string.Empty;
+        public List<string> Paths { get; set; } = [];
         public string Mode { get; set; } = "Text";
         public int? StartLine { get; set; }
         public int? EndLine { get; set; }

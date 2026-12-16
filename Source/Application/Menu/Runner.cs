@@ -15,6 +15,7 @@ namespace OpenGate.Menu
         private readonly record struct MessageSegment(string Text, ConsoleColor? Color);
 
         private static readonly List<int> OptionRows = [];
+        private static int FirstVisibleOption;
         private static bool UserScrolledDown;
         
         private const ushort KeyEventRecordType = 0x0001;
@@ -689,6 +690,8 @@ namespace OpenGate.Menu
 
                     }
 
+                    ClickedIndex += FirstVisibleOption;
+
                     if (!CurrentOptions[ClickedIndex].Selectable)
 
                     {
@@ -1129,13 +1132,6 @@ namespace OpenGate.Menu
         {
             OptionRows.Clear();
             int SeparatorMode = 0;
-            int KeyWidth = 0;
-
-            foreach (Option MenuOption in MenuOptions)
-
-            {
-                KeyWidth = Math.Max(KeyWidth, MenuOption.OptionKey.Length);
-            }
 
             bool AutoSeparators =
                 Painter.SafeWindowHeight() >= 30
@@ -1177,7 +1173,14 @@ namespace OpenGate.Menu
                 }
             }
 
-            for (int Index = 0; Index < MenuOptions.Count; Index++)
+            (int FirstVisible, int LastVisible) = ComputeVisibleWindow(
+                MenuOptions.Count,
+                SelectedIndex,
+                OptionsBudget
+            );
+            FirstVisibleOption = FirstVisible;
+
+            for (int Index = FirstVisible; Index < LastVisible; Index++)
 
             {
                 Option Option = MenuOptions[Index];
@@ -1185,7 +1188,7 @@ namespace OpenGate.Menu
                 string Value = Flag ? ">" : " ";
                 string Value2 = Option.OptionKey.Length == 0
                     ? $"{Value} {Option.OptionLabel}"
-                    : $"{Value} [{Option.OptionKey.PadLeft(KeyWidth)}]: {Option.OptionLabel}";
+                    : $"{Value} [{Option.OptionKey}]: {Option.OptionLabel}";
                 ConsoleColor BaseColor = Flag
                     ? ConsoleColor.DarkYellow
                     : Option.Color ?? Console.ForegroundColor;
@@ -1215,6 +1218,37 @@ namespace OpenGate.Menu
                 Console.WriteLine();
             }
 
+        }
+
+        internal static (int First, int Last) ComputeVisibleWindow(
+            int Count,
+            int SelectedIndex,
+            int OptionsBudget
+        )
+
+        {
+            int Visible = OptionsBudget == int.MaxValue ? Count : Math.Max(1, OptionsBudget);
+            int FirstVisible = 0;
+
+            if (Count > Visible)
+
+            {
+                FirstVisible = Math.Clamp(SelectedIndex - (Visible / 2), 0, Count - Visible);
+
+                if (SelectedIndex < FirstVisible)
+
+                {
+                    FirstVisible = SelectedIndex;
+                }
+
+                if (SelectedIndex >= FirstVisible + Visible)
+
+                {
+                    FirstVisible = SelectedIndex - Visible + 1;
+                }
+            }
+
+            return (FirstVisible, Math.Min(Count, FirstVisible + Visible));
         }
 
         private static void WriteFlaggedOptionText(string Text)
@@ -1513,6 +1547,7 @@ namespace OpenGate.Menu
                     "Write-File" or "Move-File" or "Run-Command" or "Delete-File" => ConsoleColor.DarkGray,
                     "Manage-Process" or "Take-Screenshot" => ConsoleColor.DarkGray,
                     "Send-Input" => ConsoleColor.DarkGray,
+                    "Create-Directory" => ConsoleColor.DarkGray,
                     _ => null,
                 };
 
