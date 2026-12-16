@@ -41,6 +41,12 @@ namespace OpenGate
 
             }
 
+            if (OperatingSystem.IsWindows())
+
+            {
+                OpenGate.Tools.Screenshot.Processor.EnablePerMonitorDpiAwareness();
+            }
+
             Mutex SingleInstanceMutex;
 
             try
@@ -1036,6 +1042,117 @@ namespace OpenGate
 
             }
 
+            static void ToggleManageProcessPermission(ServerSettings Settings, string OptionKey)
+
+            {
+                switch (OptionKey)
+
+                {
+                    case "1":
+                        Settings.ManageProcess.AllowStart = !Settings.ManageProcess.AllowStart;
+
+                        break;
+
+                    case "2":
+                        Settings.ManageProcess.AllowStandardInput =
+                            !Settings.ManageProcess.AllowStandardInput;
+
+                        break;
+
+                    case "3":
+                        Settings.ManageProcess.AllowShell = !Settings.ManageProcess.AllowShell;
+
+                        break;
+
+                    case "4":
+                        Settings.ManageProcess.AllowNetworkPaths =
+                            !Settings.ManageProcess.AllowNetworkPaths;
+
+                        break;
+
+                    case "5":
+                        Settings.ManageProcess.BlockSensitiveFiles =
+                            !Settings.ManageProcess.BlockSensitiveFiles;
+
+                        break;
+
+                    case "6":
+                        Settings.ManageProcess.AllowHiddenOrSystemFiles =
+                            !Settings.ManageProcess.AllowHiddenOrSystemFiles;
+
+                        break;
+
+                    case "7":
+                        Settings.ManageProcess.FollowLinks = !Settings.ManageProcess.FollowLinks;
+
+                        break;
+
+                    default:
+                        break;
+
+                }
+
+            }
+
+            static void ToggleScreenshotPermission(ServerSettings Settings, string OptionKey)
+
+            {
+                switch (OptionKey)
+
+                {
+                    case "1":
+                        Settings.TakeScreenshot.AllowWindowCapture =
+                            !Settings.TakeScreenshot.AllowWindowCapture;
+
+                        break;
+
+                    case "2":
+                        Settings.TakeScreenshot.AllowCursor =
+                            !Settings.TakeScreenshot.AllowCursor;
+
+                        break;
+
+                    case "3":
+                        Settings.TakeScreenshot.AllowAllMonitors =
+                            !Settings.TakeScreenshot.AllowAllMonitors;
+
+                        break;
+
+                    default:
+                        break;
+
+                }
+
+            }
+
+            static void ToggleSendInputPermission(ServerSettings Settings, string OptionKey)
+
+            {
+                switch (OptionKey)
+
+                {
+                    case "1":
+                        Settings.SendInput.AllowTyping = !Settings.SendInput.AllowTyping;
+
+                        break;
+
+                    case "2":
+                        Settings.SendInput.AllowKeyPresses = !Settings.SendInput.AllowKeyPresses;
+
+                        break;
+
+                    case "3":
+                        Settings.SendInput.AllowMouse = !Settings.SendInput.AllowMouse;
+
+                        break;
+
+                    default:
+                        break;
+
+                }
+
+            }
+
             static void ToggleEditNotebookPermission(ServerSettings Settings, string OptionKey)
 
             {
@@ -1243,42 +1360,57 @@ namespace OpenGate
                         break;
 
                     case "8":
-                        Settings.Tools.WriteFile = !Settings.Tools.WriteFile;
+                        Settings.Tools.SendInput = !Settings.Tools.SendInput;
 
                         break;
 
                     case "9":
-                        Settings.Tools.DeleteFile = !Settings.Tools.DeleteFile;
+                        Settings.Tools.WriteFile = !Settings.Tools.WriteFile;
 
                         break;
 
                     case "10":
-                        Settings.Tools.EditSymbol = !Settings.Tools.EditSymbol;
+                        Settings.Tools.DeleteFile = !Settings.Tools.DeleteFile;
 
                         break;
 
                     case "11":
-                        Settings.Tools.RunCommand = !Settings.Tools.RunCommand;
+                        Settings.Tools.EditSymbol = !Settings.Tools.EditSymbol;
 
                         break;
 
                     case "12":
-                        Settings.Tools.EditNotebook = !Settings.Tools.EditNotebook;
+                        Settings.Tools.RunCommand = !Settings.Tools.RunCommand;
 
                         break;
 
                     case "13":
-                        Settings.Tools.ReadNotebook = !Settings.Tools.ReadNotebook;
+                        Settings.Tools.EditNotebook = !Settings.Tools.EditNotebook;
 
                         break;
 
                     case "14":
-                        Settings.Tools.ListDirectory = !Settings.Tools.ListDirectory;
+                        Settings.Tools.ReadNotebook = !Settings.Tools.ReadNotebook;
 
                         break;
 
                     case "15":
+                        Settings.Tools.ListDirectory = !Settings.Tools.ListDirectory;
+
+                        break;
+
+                    case "16":
+                        Settings.Tools.ManageProcess = !Settings.Tools.ManageProcess;
+
+                        break;
+
+                    case "17":
                         Settings.Tools.ReadStructured = !Settings.Tools.ReadStructured;
+
+                        break;
+
+                    case "18":
+                        Settings.Tools.TakeScreenshot = !Settings.Tools.TakeScreenshot;
 
                         break;
 
@@ -1975,6 +2107,9 @@ namespace OpenGate
                                                 OpenGate.Tools.MoveFile.Tool.InvalidParameterFilter,
                                                 OpenGate.Tools.RunCommand.Tool.InvalidParameterFilter,
                                                 OpenGate.Tools.DeleteFile.Tool.InvalidParameterFilter,
+                                                OpenGate.Tools.ManageProcess.Tool.InvalidParameterFilter,
+                                                OpenGate.Tools.Screenshot.Tool.InvalidParameterFilter,
+                                                OpenGate.Tools.SendInput.Tool.InvalidParameterFilter,
                                             ],
                                         },
                                     };
@@ -2386,6 +2521,84 @@ namespace OpenGate
                             }
 
                         );
+                        McpServerTool ManageProcessTool = McpServerTool.Create(
+                            typeof(OpenGate.Tools.ManageProcess.Tool).GetMethod(
+                                nameof(OpenGate.Tools.ManageProcess.Tool.Execute),
+                                BindingFlags.Public | BindingFlags.Static
+                            )!,
+                            new object(),
+                            new McpServerToolCreateOptions
+                            {
+                                SerializerOptions = CreateSerializerOptions(),
+                                Meta = new JsonObject
+                                {
+                                    ["securitySchemes"] = new JsonArray
+                                    {
+                                        new JsonObject
+                                        {
+                                            ["type"] = "oauth2",
+                                            ["scopes"] = new JsonArray
+                                            {
+                                                JsonValue.Create(Service.WriteScope),
+                                            },
+                                        },
+                                    },
+                                },
+                            }
+
+                        );
+                        McpServerTool TakeScreenshotTool = McpServerTool.Create(
+                            typeof(OpenGate.Tools.Screenshot.Tool).GetMethod(
+                                nameof(OpenGate.Tools.Screenshot.Tool.Execute),
+                                BindingFlags.Public | BindingFlags.Static
+                            )!,
+                            new object(),
+                            new McpServerToolCreateOptions
+                            {
+                                SerializerOptions = CreateSerializerOptions(),
+                                Meta = new JsonObject
+                                {
+                                    ["securitySchemes"] = new JsonArray
+                                    {
+                                        new JsonObject
+                                        {
+                                            ["type"] = "oauth2",
+                                            ["scopes"] = new JsonArray
+                                            {
+                                                JsonValue.Create(Service.ReadScope),
+                                            },
+                                        },
+                                    },
+                                },
+                            }
+
+                        );
+                        McpServerTool SendInputTool = McpServerTool.Create(
+                            typeof(OpenGate.Tools.SendInput.Tool).GetMethod(
+                                nameof(OpenGate.Tools.SendInput.Tool.Execute),
+                                BindingFlags.Public | BindingFlags.Static
+                            )!,
+                            new object(),
+                            new McpServerToolCreateOptions
+                            {
+                                SerializerOptions = CreateSerializerOptions(),
+                                Meta = new JsonObject
+                                {
+                                    ["securitySchemes"] = new JsonArray
+                                    {
+                                        new JsonObject
+                                        {
+                                            ["type"] = "oauth2",
+                                            ["scopes"] = new JsonArray
+                                            {
+                                                JsonValue.Create(Service.WriteScope),
+                                            },
+                                        },
+                                    },
+                                },
+                            }
+
+                        );
                         _ = MCPBuilder.WithTools(
                             [
                                 ReadFileTool,
@@ -2403,6 +2616,9 @@ namespace OpenGate
                                 MoveFileTool,
                                 RunCommandTool,
                                 DeleteFileTool,
+                                ManageProcessTool,
+                                TakeScreenshotTool,
+                                SendInputTool,
                             ]
                         );
                         _ = WebApplicationBuilder.Services.AddHttpContextAccessor();
@@ -3026,16 +3242,19 @@ namespace OpenGate
                         new Option("5", ReadFileToolName),
                         new Option("6", "Undo-Edit"),
                         new Option("7", "Read-Image"),
-                        new Option("8", "Write-File"),
-                        new Option("9", "Delete-File"),
-                        new Option("10", "Edit-Symbol"),
-                        new Option("11", "Run-Command"),
-                        new Option("12", "Edit-Notebook"),
-                        new Option("13", "Read-Notebook"),
-                        new Option("14", "List-Directory"),
-                        new Option("15", "Read-Structured"),
-                        new Option("16", "Return to Menu"),
-                        new Option("17", "Exit"),
+                        new Option("8", "Send-Input"),
+                        new Option("9", "Write-File"),
+                        new Option("10", "Delete-File"),
+                        new Option("11", "Edit-Symbol"),
+                        new Option("12", "Run-Command"),
+                        new Option("13", "Edit-Notebook"),
+                        new Option("14", "Read-Notebook"),
+                        new Option("15", "List-Directory"),
+                        new Option("16", "Manage-Process"),
+                        new Option("17", "Read-Structured"),
+                        new Option("18", "Take-Screenshot"),
+                        new Option("19", "Return to Menu"),
+                        new Option("20", "Exit"),
                     ];
                     string SelectedKey = Runner
                         .ShowMenu(
@@ -3085,45 +3304,60 @@ namespace OpenGate
                     else if (SelectedKey == "8")
 
                     {
-                        ConfigureWriteFilePermissionSettings();
+                        ConfigureSendInputPermissionSettings();
                     }
                     else if (SelectedKey == "9")
 
                     {
-                        ConfigureDeleteFilePermissionSettings();
+                        ConfigureWriteFilePermissionSettings();
                     }
                     else if (SelectedKey == "10")
 
                     {
-                        ConfigureEditSymbolPermissionSettings();
+                        ConfigureDeleteFilePermissionSettings();
                     }
                     else if (SelectedKey == "11")
 
                     {
-                        ConfigureRunCommandPermissionSettings();
+                        ConfigureEditSymbolPermissionSettings();
                     }
                     else if (SelectedKey == "12")
 
                     {
-                        ConfigureEditNotebookPermissionSettings();
+                        ConfigureRunCommandPermissionSettings();
                     }
                     else if (SelectedKey == "13")
 
                     {
-                        ConfigureReadNotebookPermissionSettings();
+                        ConfigureEditNotebookPermissionSettings();
                     }
                     else if (SelectedKey == "14")
 
                     {
-                        ConfigureListDirectoryPermissionSettings();
+                        ConfigureReadNotebookPermissionSettings();
                     }
                     else if (SelectedKey == "15")
 
                     {
+                        ConfigureListDirectoryPermissionSettings();
+                    }
+                    else if (SelectedKey == "16")
+
+                    {
+                        ConfigureManageProcessPermissionSettings();
+                    }
+                    else if (SelectedKey == "17")
+
+                    {
                         ConfigureReadStructuredPermissionSettings();
                     }
+                    else if (SelectedKey == "18")
 
-                    else if (SelectedKey == "17")
+                    {
+                        ConfigureTakeScreenshotPermissionSettings();
+                    }
+
+                    else if (SelectedKey == "20")
 
                     {
 
@@ -4250,6 +4484,97 @@ namespace OpenGate
 
             }
 
+            void ConfigureManageProcessPermissionSettings()
+
+            {
+
+                ConfigurePermissionPage(
+                    "Manage-Process",
+                    Settings => [
+                        new(
+                            "1",
+                            $"Allow starting processes [{FormatOnOff(Settings.ManageProcess.AllowStart)}]"
+                        ),
+                        new(
+                            "2",
+                            $"Allow standard input [{FormatOnOff(Settings.ManageProcess.AllowStandardInput)}]"
+                        ),
+                        new(
+                            "3",
+                            $"Allow shell [{FormatOnOff(Settings.ManageProcess.AllowShell)}]"
+                        ),
+                        new(
+                            "4",
+                            $"Allow network paths [{FormatOnOff(Settings.ManageProcess.AllowNetworkPaths)}]"
+                        ),
+                        new(
+                            "5",
+                            $"Block sensitive files [{FormatOnOff(Settings.ManageProcess.BlockSensitiveFiles)}]"
+                        ),
+                        new(
+                            "6",
+                            $"Allow hidden/system files [{FormatOnOff(Settings.ManageProcess.AllowHiddenOrSystemFiles)}]"
+                        ),
+                        new(
+                            "7",
+                            $"Follow symlinks and junctions [{FormatOnOff(Settings.ManageProcess.FollowLinks)}]"
+                        ),
+                    ],
+                    ToggleManageProcessPermission
+                );
+
+            }
+
+            void ConfigureTakeScreenshotPermissionSettings()
+
+            {
+
+                ConfigurePermissionPage(
+                    "Take-Screenshot",
+                    Settings => [
+                        new(
+                            "1",
+                            $"Allow window capture [{FormatOnOff(Settings.TakeScreenshot.AllowWindowCapture)}]"
+                        ),
+                        new(
+                            "2",
+                            $"Allow cursor [{FormatOnOff(Settings.TakeScreenshot.AllowCursor)}]"
+                        ),
+                        new(
+                            "3",
+                            $"Allow all monitors [{FormatOnOff(Settings.TakeScreenshot.AllowAllMonitors)}]"
+                        ),
+                    ],
+                    ToggleScreenshotPermission
+                );
+
+            }
+
+            void ConfigureSendInputPermissionSettings()
+
+            {
+
+                ConfigurePermissionPage(
+                    "Send-Input",
+                    Settings => [
+                        new(
+                            "1",
+                            $"Allow typing text [{FormatOnOff(Settings.SendInput.AllowTyping)}]"
+                        ),
+                        new(
+                            "2",
+                            $"Allow key presses [{FormatOnOff(Settings.SendInput.AllowKeyPresses)}]"
+                        ),
+                        new(
+                            "3",
+                            $"Allow mouse input [{FormatOnOff(Settings.SendInput.AllowMouse)}]"
+                        ),
+                    ],
+                    ToggleSendInputPermission
+                );
+
+            }
+
             void ConfigureEditNotebookPermissionSettings()
 
             {
@@ -4449,16 +4774,19 @@ namespace OpenGate
                                 new("5", $"{ReadFileToolName} [{FormatOnOff(Tools.ReadFile)}]"),
                                 new("6", $"Undo-Edit [{FormatOnOff(Tools.UndoEdit)}]"),
                                 new("7", $"Read-Image [{FormatOnOff(Tools.ReadImage)}]"),
-                                new("8", $"Write-File [{FormatOnOff(Tools.WriteFile)}]"),
-                                new("9", $"Delete-File [{FormatOnOff(Tools.DeleteFile)}]"),
-                                new("10", $"Edit-Symbol [{FormatOnOff(Tools.EditSymbol)}]"),
-                                new("11", $"Run-Command [{FormatOnOff(Tools.RunCommand)}]"),
-                                new("12", $"Edit-Notebook [{FormatOnOff(Tools.EditNotebook)}]"),
-                                new("13", $"Read-Notebook [{FormatOnOff(Tools.ReadNotebook)}]"),
-                                new("14", $"List-Directory [{FormatOnOff(Tools.ListDirectory)}]"),
-                                new("15", $"Read-Structured [{FormatOnOff(Tools.ReadStructured)}]"),
-                                new("16", "Return to Menu"),
-                                new("17", "Exit"),
+                                new("8", $"Send-Input [{FormatOnOff(Tools.SendInput)}]"),
+                                new("9", $"Write-File [{FormatOnOff(Tools.WriteFile)}]"),
+                                new("10", $"Delete-File [{FormatOnOff(Tools.DeleteFile)}]"),
+                                new("11", $"Edit-Symbol [{FormatOnOff(Tools.EditSymbol)}]"),
+                                new("12", $"Run-Command [{FormatOnOff(Tools.RunCommand)}]"),
+                                new("13", $"Edit-Notebook [{FormatOnOff(Tools.EditNotebook)}]"),
+                                new("14", $"Read-Notebook [{FormatOnOff(Tools.ReadNotebook)}]"),
+                                new("15", $"List-Directory [{FormatOnOff(Tools.ListDirectory)}]"),
+                                new("16", $"Manage-Process [{FormatOnOff(Tools.ManageProcess)}]"),
+                                new("17", $"Read-Structured [{FormatOnOff(Tools.ReadStructured)}]"),
+                                new("18", $"Take-Screenshot [{FormatOnOff(Tools.TakeScreenshot)}]"),
+                                new("19", "Return to Menu"),
+                                new("20", "Exit"),
                             ];
 
                         },
@@ -4467,10 +4795,10 @@ namespace OpenGate
                             switch (Option.OptionKey)
 
                             {
-                                case "16":
+                                case "19":
                                     return false;
 
-                                case "17":
+                                case "20":
                                     ApplicationRunning = false;
 
                                     return false;
@@ -4490,6 +4818,9 @@ namespace OpenGate
                                 case "13":
                                 case "14":
                                 case "15":
+                                case "16":
+                                case "17":
+                                case "18":
                                     break;
 
                                 default:

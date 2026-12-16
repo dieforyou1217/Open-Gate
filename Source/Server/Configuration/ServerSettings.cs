@@ -24,6 +24,9 @@ namespace OpenGate.Server.Configuration
         public MoveFilePermissionSettings MoveFile { get; set; } = new();
         public RunCommandPermissionSettings RunCommand { get; set; } = new();
         public DeleteFilePermissionSettings DeleteFile { get; set; } = new();
+        public ManageProcessPermissionSettings ManageProcess { get; set; } = new();
+        public ScreenshotPermissionSettings TakeScreenshot { get; set; } = new();
+        public SendInputPermissionSettings SendInput { get; set; } = new();
 
         [JsonPropertyName("PathPermissions")]
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

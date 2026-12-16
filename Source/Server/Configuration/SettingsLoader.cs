@@ -3351,6 +3351,9 @@ namespace OpenGate.Server.Configuration
             Settings.MoveFile ??= new();
             Settings.RunCommand ??= new();
             Settings.DeleteFile ??= new();
+            Settings.ManageProcess ??= new();
+            Settings.TakeScreenshot ??= new();
+            Settings.SendInput ??= new();
             Settings.LegacyPathPermissions = null;
 
             if (Settings.Port is < 1 or > 65535)
@@ -3471,6 +3474,42 @@ namespace OpenGate.Server.Configuration
                 Limits.DefaultCommandMaxOutputCharacters,
                 8_000_000,
                 nameof(LimitSettings.DefaultCommandMaxOutputCharacters)
+            );
+            RequirePositive(
+                Limits.DefaultManagedMaxSessions,
+                nameof(LimitSettings.DefaultManagedMaxSessions)
+            );
+            RequireMaximum(
+                Limits.DefaultManagedMaxSessions,
+                16,
+                nameof(LimitSettings.DefaultManagedMaxSessions)
+            );
+            RequirePositive(
+                Limits.DefaultManagedReadCharacters,
+                nameof(LimitSettings.DefaultManagedReadCharacters)
+            );
+            RequireMaximum(
+                Limits.DefaultManagedReadCharacters,
+                8_000_000,
+                nameof(LimitSettings.DefaultManagedReadCharacters)
+            );
+            RequirePositive(
+                Limits.DefaultScreenshotMaxLongEdge,
+                nameof(LimitSettings.DefaultScreenshotMaxLongEdge)
+            );
+            RequireMaximum(
+                Limits.DefaultScreenshotMaxLongEdge,
+                8192,
+                nameof(LimitSettings.DefaultScreenshotMaxLongEdge)
+            );
+            RequirePositive(
+                Limits.DefaultInputTextLength,
+                nameof(LimitSettings.DefaultInputTextLength)
+            );
+            RequireMaximum(
+                Limits.DefaultInputTextLength,
+                10000,
+                nameof(LimitSettings.DefaultInputTextLength)
             );
         }
 
@@ -3840,6 +3879,28 @@ namespace OpenGate.Server.Configuration
                     AllowHiddenOrSystemFiles = false,
                     FollowLinks = false,
                 },
+                ManageProcess = new ManageProcessPermissionSettings
+                {
+                    AllowStart = false,
+                    AllowStandardInput = false,
+                    AllowShell = false,
+                    AllowNetworkPaths = false,
+                    BlockSensitiveFiles = true,
+                    AllowHiddenOrSystemFiles = false,
+                    FollowLinks = false,
+                },
+                TakeScreenshot = new ScreenshotPermissionSettings
+                {
+                    AllowWindowCapture = false,
+                    AllowCursor = false,
+                    AllowAllMonitors = false,
+                },
+                SendInput = new SendInputPermissionSettings
+                {
+                    AllowTyping = false,
+                    AllowKeyPresses = false,
+                    AllowMouse = false,
+                },
                 Tools = new ToolSettings
                 {
                     ReadPdf = false,
@@ -3857,6 +3918,9 @@ namespace OpenGate.Server.Configuration
                     MoveFile = false,
                     RunCommand = false,
                     DeleteFile = false,
+                    ManageProcess = false,
+                    TakeScreenshot = false,
+                    SendInput = false,
                 },
             };
 

@@ -13,7 +13,7 @@ One gateway, every intelligence.
 
 ## Build
 
-**.NET 10 SDK** on **Windows x64** is required. Run `Build\Create.bat` from the repository root: it wipes `Build\Cache`, `Build\Debug`, and `Build\Release`, then publishes single-file Debug and Release executables to `Build\Debug` and `Build\Release` (satellite assemblies are gathered under `Artifacts\`).
+**.NET 10 SDK** on **Windows x64** is required. Run `Build\Compile.bat` from the repository root: it wipes `Build\Cache`, `Build\Debug`, and `Build\Release`, then publishes single-file Debug and Release executables to `Build\Debug` and `Build\Release` (satellite assemblies are gathered under `Artifacts\`).
 
 ## Security
 

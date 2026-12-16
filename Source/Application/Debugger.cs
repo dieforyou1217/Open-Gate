@@ -246,6 +246,52 @@ namespace OpenGate
                 ("PreviewToken", "Preview Token", null),
                 ("IncludeMetadata", "Metadata", null),
             ],
+            ["Manage-Process"] =
+            [
+                ("Action", "Action", null),
+                ("SessionID", "Session", null),
+                ("Shell", "Shell", null),
+                ("CommandLine", "Command", null),
+                ("Executable", "Executable", null),
+                ("Arguments", "Arguments", null),
+                ("WorkingDirectory", "Working Directory", null),
+                ("StandardInput", "Input", null),
+                ("Environment", "Environment", null),
+                ("MaxOutputCharacters", "Max Output", null),
+                ("DryRun", "Dry Run", null),
+            ],
+            ["Take-Screenshot"] =
+            [
+                ("Target", "Target", null),
+                ("MonitorIndex", "Monitor", null),
+                ("RegionX", "Region X/Y", "RegionY"),
+                ("RegionWidth", "Region W/H", "RegionHeight"),
+                ("WindowTitle", "Window", null),
+                ("IncludeCursor", "Cursor", null),
+                ("MaxLongEdge", "Max Long Edge", null),
+                ("Format", "Format", null),
+                ("Quality", "Quality", null),
+            ],
+            ["Send-Input"] =
+            [
+                ("Mode", "Mode", null),
+                ("Action", "Action", null),
+                ("WindowTitle", "Window", null),
+                ("WindowClass", "Class", null),
+                ("IncludeChildren", "Children", null),
+                ("WindowHandle", "Handle", null),
+                ("Text", "Text", null),
+                ("Keys", "Keys", null),
+                ("MouseX", "Mouse X/Y", "MouseY"),
+                ("EndX", "End X/Y", "EndY"),
+                ("Button", "Button", null),
+                ("DoubleClick", "Double Click", null),
+                ("ScrollDelta", "Scroll", null),
+                ("Horizontal", "Horizontal", null),
+                ("DelayMilliseconds", "Delay", null),
+                ("DryRun", "Dry Run", null),
+                ("PreviewToken", "Preview Token", null),
+            ],
         };
 
         internal static readonly McpRequestFilter<CallToolRequestParams, CallToolResult> ToolCallFilter =
@@ -473,6 +519,15 @@ namespace OpenGate
                 AddField("DurationMilliseconds", "Duration Milliseconds");
                 AddField("EntriesAffected", "Entries");
                 AddField("RecycleBinUsed", "Recycled");
+                AddField("State", "State");
+                AddField("ProcessID", "PID");
+                AddField("CaptureRoute", "Route");
+                AddField("BlankDetected", "Blank");
+                AddField("MessagesPosted", "Messages");
+                AddField("MessagesFailed", "Refused");
+                AddField("CharactersSent", "Characters");
+                AddField("KeysSent", "Keys");
+                AddField("ClicksSent", "Clicks");
 
                 if (
                     Structured.TryGetProperty("Truncated", out JsonElement TruncatedValue)

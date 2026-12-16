@@ -32,6 +32,10 @@ namespace OpenGate.Server.Configuration
         public int DefaultWriteContentBytes { get; set; } = 4 * 1024 * 1024;
         public int DefaultCommandTimeoutSeconds { get; set; } = 60;
         public int DefaultCommandMaxOutputCharacters { get; set; } = 50_000;
+        public int DefaultManagedMaxSessions { get; set; } = 8;
+        public int DefaultManagedReadCharacters { get; set; } = 50_000;
+        public int DefaultScreenshotMaxLongEdge { get; set; } = 1568;
+        public int DefaultInputTextLength { get; set; } = 4000;
     }
 
     internal sealed class ToolSettings
@@ -52,6 +56,9 @@ namespace OpenGate.Server.Configuration
         public bool MoveFile { get; set; }
         public bool RunCommand { get; set; }
         public bool DeleteFile { get; set; }
+        public bool ManageProcess { get; set; }
+        public bool TakeScreenshot { get; set; }
+        public bool SendInput { get; set; }
     }
 
     internal sealed class ReadFilePermissionSettings : IPathPermissionSettings
@@ -236,6 +243,34 @@ namespace OpenGate.Server.Configuration
         public bool BlockSensitiveFiles { get; set; } = true;
         public bool AllowHiddenOrSystemFiles { get; set; } = true;
         public bool FollowLinks { get; set; } = true;
+    }
+
+    internal sealed class ManageProcessPermissionSettings : IPathPermissionSettings
+
+    {
+        public bool AllowStart { get; set; } = true;
+        public bool AllowStandardInput { get; set; } = true;
+        public bool AllowShell { get; set; } = true;
+        public bool AllowNetworkPaths { get; set; } = true;
+        public bool BlockSensitiveFiles { get; set; } = true;
+        public bool AllowHiddenOrSystemFiles { get; set; } = true;
+        public bool FollowLinks { get; set; } = true;
+    }
+
+    internal sealed class ScreenshotPermissionSettings
+
+    {
+        public bool AllowWindowCapture { get; set; } = true;
+        public bool AllowCursor { get; set; } = true;
+        public bool AllowAllMonitors { get; set; } = true;
+    }
+
+    internal sealed class SendInputPermissionSettings
+
+    {
+        public bool AllowTyping { get; set; } = true;
+        public bool AllowKeyPresses { get; set; } = true;
+        public bool AllowMouse { get; set; } = true;
     }
 
 }

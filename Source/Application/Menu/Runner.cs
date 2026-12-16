@@ -1511,6 +1511,8 @@ namespace OpenGate.Menu
                     "Read-Structured" or "Edit-Notebook" or "Edit-Symbol" => ConsoleColor.DarkGray,
                     "List-Directory" or "Grep" => ConsoleColor.DarkGray,
                     "Write-File" or "Move-File" or "Run-Command" or "Delete-File" => ConsoleColor.DarkGray,
+                    "Manage-Process" or "Take-Screenshot" => ConsoleColor.DarkGray,
+                    "Send-Input" => ConsoleColor.DarkGray,
                     _ => null,
                 };
 
